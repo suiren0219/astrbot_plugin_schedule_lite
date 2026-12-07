@@ -49,11 +49,26 @@ def _install_astrbot_stub() -> None:
         def event_message_type(_type):
             return lambda fn: fn
 
+        @staticmethod
+        def on_llm_request():
+            return lambda fn: fn
+
         class EventMessageType:
             ALL = "all"
 
+    event_mod.AstrMessageEvent = object
     event_mod.MessageChain = MessageChain
     event_mod.filter = _Filter()
+
+    provider_mod = types.ModuleType("astrbot.api.provider")
+
+    class ProviderRequest:
+        def __init__(self, prompt=None, system_prompt="", contexts=None):
+            self.prompt = prompt
+            self.system_prompt = system_prompt
+            self.contexts = list(contexts or [])
+
+    provider_mod.ProviderRequest = ProviderRequest
 
     star_mod = types.ModuleType("astrbot.api.star")
 
@@ -145,6 +160,7 @@ def _install_astrbot_stub() -> None:
     web_mod.error_response = lambda message, **_kwargs: {"error": message}
 
     api.event = event_mod
+    api.provider = provider_mod
     api.star = star_mod
     api.web = web_mod
     astrbot.api = api
@@ -153,6 +169,7 @@ def _install_astrbot_stub() -> None:
             "astrbot": astrbot,
             "astrbot.api": api,
             "astrbot.api.event": event_mod,
+            "astrbot.api.provider": provider_mod,
             "astrbot.api.star": star_mod,
             "astrbot.api.message_components": components,
             "astrbot.api.web": web_mod,

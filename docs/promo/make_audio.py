@@ -9,6 +9,7 @@ MiMo 后端在 docs/promo/tts.json 里配置（不入库）：
     {"url": "https://你的服务器/v1/audio/speech", "key": "sk-...",
      "model": "mimo-audio-tts", "voice": "默认音色", "format": "wav"}
 接口按 OpenAI /v1/audio/speech 兼容格式发；协议不同就改 _mimo_tts()。
+地址仅支持公网 HTTPS，不跟随重定向；连接固定到校验过的 IP，证书仍按域名验证。
 
 文案来自 narration.md 的表格（幕号 → 文案），断句用「，；？」给 TTS 制造停顿起伏。
 """
@@ -16,12 +17,16 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import http.client
+import ipaddress
 import json
 import re
+import socket
+import ssl
 import subprocess
 import sys
-import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 OUT_DIR = HERE / "build" / "narration"
@@ -84,6 +89,47 @@ def _edge_tts(text: str, out: Path, voice: str, rate: str) -> None:
     asyncio.run(run())
 
 
+def _mimo_target(url: str) -> tuple[str, int, str, str]:
+    if not isinstance(url, str) or any(ord(char) <= 32 or ord(char) == 127 for char in url):
+        raise ValueError("配音地址必须是有效的公网 HTTPS URL")
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None or parsed.fragment:
+        raise ValueError("配音地址仅支持无凭据、无片段的公网 HTTPS URL")
+    host = parsed.hostname.encode("idna").decode("ascii")
+    if "%" in host:
+        raise ValueError("配音地址不支持带作用域的 IP")
+    port = parsed.port or 443
+    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    if not addresses:
+        raise ValueError("配音地址没有可用的公网 IP")
+    validated = []
+    for _family, _kind, _proto, _name, sockaddr in addresses:
+        address = ipaddress.ip_address(sockaddr[0])
+        effective = getattr(address, "ipv4_mapped", None) or address
+        if not effective.is_global or effective.is_multicast:
+            raise ValueError("配音地址不能指向内网、回环或保留地址")
+        validated.append(str(address))
+    target = parsed.path or "/"
+    if parsed.query:
+        target += "?" + parsed.query
+    return host, port, target, validated[0]
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host: str, port: int, address: str):
+        super().__init__(host, port, timeout=120, context=ssl.create_default_context())
+        self._address = address
+
+    def connect(self) -> None:
+        # 不再次解析域名；TLS 的 SNI 和证书验证仍使用原始主机名。
+        sock = socket.create_connection((self._address, self.port), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except Exception:
+            sock.close()
+            raise
+
+
 def _mimo_tts(text: str, out: Path, conf: dict) -> None:
     """MiMo v2.5 TTS：走 chat/completions，messages 必须含 assistant 角色。
 
@@ -101,16 +147,25 @@ def _mimo_tts(text: str, out: Path, conf: dict) -> None:
             {"role": "assistant", "content": text},
         ],
     }
-    req = urllib.request.Request(
-        conf.get("url", "https://api.xiaomimimo.com/v1/chat/completions"),
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json; charset=utf-8",
-            "Authorization": f"Bearer {conf.get('key', '')}",
-        },
+    host, port, target, address = _mimo_target(
+        conf.get("url", "https://api.xiaomimimo.com/v1/chat/completions")
     )
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        data = json.loads(resp.read())
+    connection = _PinnedHTTPSConnection(host, port, address)
+    try:
+        connection.request(
+            "POST", target,
+            body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json; charset=utf-8",
+                "Authorization": f"Bearer {conf.get('key', '')}",
+            },
+        )
+        response = connection.getresponse()
+        if not 200 <= response.status < 300:
+            raise ValueError(f"配音接口返回 HTTP {response.status}，不跟随重定向")
+        data = json.loads(response.read())
+    finally:
+        connection.close()
     b64 = data["choices"][0]["message"]["audio"]["data"]
     out.write_bytes(base64.b64decode(b64))
 
