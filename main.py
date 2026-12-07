@@ -39,7 +39,8 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 from astrbot.api import AstrBotConfig, logger
-from astrbot.api.event import MessageChain, filter
+from astrbot.api.event import AstrMessageEvent, MessageChain, filter
+from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star, StarTools, register
 
 PLUGIN_NAME = "astrbot_plugin_schedule_lite"
@@ -56,6 +57,12 @@ try:
     from .schedule_lite_core.importers import detect
     from .schedule_lite_core.importers.base import ImportFailure
     from .schedule_lite_core.importers.generic import dumps_export
+    from .schedule_lite_core.knowledge import (
+        KNOWLEDGE_MARKER,
+        build_knowledge_prompt,
+        is_help_question,
+        should_inject_knowledge,
+    )
     from .schedule_lite_core.model import Course, Timetable
     from .schedule_lite_core.normalize import (
         default_sections,
@@ -97,6 +104,12 @@ except ImportError:  # pragma: no cover - AstrBot 以脚本方式加载时
     from schedule_lite_core.importers import detect
     from schedule_lite_core.importers.base import ImportFailure
     from schedule_lite_core.importers.generic import dumps_export
+    from schedule_lite_core.knowledge import (
+        KNOWLEDGE_MARKER,
+        build_knowledge_prompt,
+        is_help_question,
+        should_inject_knowledge,
+    )
     from schedule_lite_core.model import Course, Timetable
     from schedule_lite_core.normalize import (
         default_sections,
@@ -268,6 +281,7 @@ class ScheduleLitePlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)
         self.config = config or {}
+        self._llm_knowledge_prompt: str | None = None
         self._store: TimetableStore | None = None
         self._lock = asyncio.Lock()
         self._http = None
@@ -1100,22 +1114,59 @@ class ScheduleLitePlugin(Star):
         self._group_index.clear()
         self._origins_cache = None
 
+    # ---------------------------------------------------------- LLM 内置知识
+
+    def _knowledge_prompt(self) -> str:
+        if self._llm_knowledge_prompt is None:
+            self._llm_knowledge_prompt = ""
+            try:
+                self._llm_knowledge_prompt = build_knowledge_prompt(self._help_markdown("all"))
+            except (OSError, UnicodeError) as exc:
+                logger.warning(f"[{PLUGIN_NAME}] 内置知识库读取失败，跳过知识注入: {exc}")
+        return self._llm_knowledge_prompt
+
+    @filter.on_llm_request()
+    async def on_llm_request(self, event: AstrMessageEvent, request: ProviderRequest) -> None:
+        if not self._cfg("llm_knowledge_enabled", True) or not self._session_allowed(event):
+            return
+        if not should_inject_knowledge(event.message_str or request.prompt or "", request.contexts):
+            return
+        system_prompt = request.system_prompt or ""
+        if KNOWLEDGE_MARKER in system_prompt:
+            return
+        knowledge = self._knowledge_prompt()
+        if knowledge:
+            request.system_prompt = f"{system_prompt}\n\n{knowledge}" if system_prompt else knowledge
+
+    def _llm_help_question(self, event) -> bool:
+        return bool(
+            self._cfg("llm_knowledge_enabled", True)
+            and self._session_allowed(event)
+            and is_help_question(event.message_str or "")
+        )
+
     # ---------------------------------------------------------- 命令入口
 
     @filter.command("课表")
     async def cmd_schedule(self, event):
+        if self._llm_help_question(event):
+            return
         async for result in self._dispatch(event):
             yield result
         event.stop_event()  # 防止后续兜底 handler 再次执行
 
     @filter.command("课表导入")
     async def cmd_schedule_import(self, event):
+        if self._llm_help_question(event):
+            return
         async for result in self._dispatch(event):
             yield result
         event.stop_event()
 
     @filter.command("课表排行")
     async def cmd_schedule_rank(self, event):
+        if self._llm_help_question(event):
+            return
         async for result in self._dispatch(event):
             yield result
         event.stop_event()
@@ -1125,6 +1176,8 @@ class ScheduleLitePlugin(Star):
         """兼容“课表明天”“课表导入https://…”“课表排行本周”这类无空格写法。"""
         if event.get_extra("parsed_params") is not None:
             return  # 正式命令已经处理
+        if self._llm_help_question(event):
+            return
         text = re.sub(r"\s+", " ", (event.message_str or "").strip().lstrip("/").strip())
         # 与 CommandFilter 相同的边界规则：命中本插件注册的指令时交给命令处理器
         if any(
