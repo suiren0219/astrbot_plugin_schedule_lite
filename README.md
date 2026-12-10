@@ -6,6 +6,8 @@
 仓库：<https://github.com/suiren0219/astrbot_plugin_schedule_lite> ·
 反馈：<https://github.com/suiren0219/astrbot_plugin_schedule_lite/issues>
 
+[更新日志](CHANGELOG.md) · 当前源码版本 `v26.11.11-3`，以 `metadata.yaml` 为准；源码日志与 GitHub Release 分别记录。
+
 后续只解决一些bug，不再更新
 
 BLBot 式课表功能的 AstrBot 独立实现，适合部署在 **QQ 群**里：群成员各自把课表 App
