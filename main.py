@@ -3420,16 +3420,17 @@ class ScheduleLitePlugin(Star):
         ] + [{"start": start.isoformat(), "end": end.isoformat(), "name": name}]
         return replaced
 
-    @staticmethod
-    def _remove_tt_holiday(tt: Timetable, key: str) -> dict | None:
+    def _remove_tt_holiday(self, tt: Timetable, key: str) -> dict | None:
         """按日期（覆盖即匹配）或名称精确删除。"""
-        target = parse_query_date(key, date.today())
+        target = parse_query_date(key, self._now().date())
         for idx, item in enumerate(tt.holidays):
             start = date.fromisoformat(item["start"])
             end = date.fromisoformat(item["end"])
             hit = (target is not None and start <= target <= end) or item["name"] == key
             if hit:
-                return tt.holidays.pop(idx)
+                removed = tt.holidays.pop(idx)
+                tt.invalidate_index()
+                return removed
         return None
 
     async def _h_holiday(self, event, args: str):
@@ -3456,7 +3457,7 @@ class ScheduleLitePlugin(Star):
                 return
             removed = self._remove_tt_holiday(tt, key)
             if removed:
-                tt.invalidate_index()
+                await self._save()
                 yield event.plain_result(
                     f"🏖 已取消假期「{removed['name']}」（{removed['start']} ~ {removed['end']}），"
                     "这些日期恢复按课表上课。"

@@ -2699,6 +2699,14 @@ def test_custom_holiday_survives_reload(plugin, tmp_path):
     restored = Timetable.from_dict(data)
     assert restored.holiday_on(start)
 
+    plugin.store.reload()
+    assert plugin.store.get("test:10001").holiday_on(start)
+    event = _Event("/课表 放假 删除 事假")
+    reply = asyncio.run(_collect(plugin.cmd_schedule(event)))
+    assert "已取消" in reply[0]
+    plugin.store.reload()
+    assert not plugin.store.get("test:10001").holiday_on(start)
+
 
 def test_ics_without_term_start_asks_for_it(plugin):
     ics = """BEGIN:VCALENDAR
