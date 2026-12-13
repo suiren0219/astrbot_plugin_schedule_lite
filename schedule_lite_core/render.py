@@ -441,8 +441,8 @@ def _contrast_text(image: Any, box: tuple[int, int, int, int], dark: str = "#0F1
     """按区域平均亮度挑文字颜色，自定义背景图偏暗时用白字。"""
     try:
         region = image.crop(box).convert("L").resize((24, 8))
-        values = list(region.getdata())
-        mean = sum(values) / max(len(values), 1)
+        values = region.tobytes()  # L 模式每像素一个字节，无需展开为整数列表
+        mean = sum(values) / len(values)
     except Exception:  # noqa: BLE001
         return dark
     return dark if mean >= 160 else light

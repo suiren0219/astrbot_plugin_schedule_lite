@@ -1,3 +1,4 @@
 moviepy>=2.0
 imageio-ffmpeg
-Pillow
+Pillow>=9.1
+numpy

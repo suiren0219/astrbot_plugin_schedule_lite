@@ -113,6 +113,12 @@
       "step": 30
     }
   },
+  "llm_knowledge_enabled": {
+    "description": "📚 LLM 内置课表 Lite 知识库",
+    "type": "bool",
+    "default": true,
+    "hint": "向允许会话中明确询问课表 Lite 用法或紧接相关话题的 LLM 请求追加使用手册。普通聊天和正常操作命令不触发；无上下文的模糊问题请带上「课表 Lite」。无需额外配置知识库或 Embedding，不读取用户课表。需 AstrBot 已启用 AI 并正常唤醒，每次命中增加约 7100 字符；更新插件并重载后同步。"
+  },
   "help_image": {
     "description": "🖼️ 帮助用合并转发图片",
     "type": "bool",
