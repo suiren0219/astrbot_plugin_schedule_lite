@@ -117,6 +117,8 @@ def test_knowledge_obeys_switch_and_session_scope(plugin, config, group, expecte
         ("cmd_glued", "课表删除以后还能恢复吗？"),
         ("cmd_schedule", "/课表 删除 今天删了还能恢复吗？"),
         ("cmd_glued", "课表删除明天还能恢复吗？"),
+        ("cmd_schedule", "课表请假会影响提醒吗？"),
+        ("cmd_schedule", "/课表 放假 明天 会影响全群吗？"),
         ("cmd_schedule", "/课表 翘课 今天这样会影响提醒吗？"),
         ("cmd_schedule", "/课表 请假 一定要填原因吗？"),
         ("cmd_schedule", "/课表 LEAVE 一定要填原因吗？"),
@@ -187,8 +189,13 @@ def test_statement_parameters_are_saved_without_becoming_help(plugin, text, valu
     ("cmd_glued", "课表学期2026-09-07这样填对吗？"),
     ("cmd_schedule", "/课表 TERM 2026-09-07这样填对吗？"),
     ("cmd_schedule", "/课表 开学 2026-09-07 可以吗"),
+    ("cmd_glued", "课表删除后还能恢复不"),
+    ("cmd_glued", "课表请假会影响提醒吗？"),
+    ("cmd_schedule", "/课表 LEAVE 明天 会影响提醒吗"),
+    ("cmd_schedule", "/课表 放假 明天 会影响全群吗？"),
+    ("cmd_schedule", "/课表 放假 12/12-12/13 会影响别人吗？"),
 ])
-def test_term_questions_do_not_change_existing_timetable(plugin, handler, text, monkeypatch):
+def test_questions_do_not_change_existing_timetable(plugin, handler, text, monkeypatch):
     event = _Event("/课表 导入 " + _generic_import_payload(), group="g1")
     asyncio.run(_collect(plugin.cmd_schedule(event)))
     timetable = plugin.store.get("test:10001")
@@ -204,7 +211,36 @@ def test_term_questions_do_not_change_existing_timetable(plugin, handler, text, 
     assert asyncio.run(_collect(getattr(plugin, handler)(event))) == []
     assert not event.stopped
     assert saved == []
+    assert plugin.store.get("test:10001") is timetable
     assert timetable.to_dict() == before
+
+
+@pytest.mark.parametrize("handler,text", [
+    ("cmd_glued", "课表删除后还能恢复不"),
+    ("cmd_schedule", "/课表 del 这门课"),
+    ("cmd_schedule", "/课表 翘课 明天"),
+    ("cmd_glued", "课表请假会影响提醒吗？"),
+    ("cmd_schedule", "/课表 放假 明天 会影响全群吗？"),
+    ("cmd_schedule", "/课表 学期 2026-10-05 这样填对吗？"),
+])
+def test_question_guards_without_knowledge(plugin, handler, text, monkeypatch):
+    plugin.config["llm_knowledge_enabled"] = False
+    asyncio.run(_collect(plugin.cmd_schedule(_Event("/课表 导入 " + _generic_import_payload()))))
+    before = plugin.store.get("test:10001").to_dict()
+    monkeypatch.setattr(plugin, "_save", lambda: pytest.fail("咨询不能保存课表"))
+    event = _Event(text)
+    reply = asyncio.run(_collect(getattr(plugin, handler)(event)))
+    assert event.stopped and "未修改课表" in reply[0]
+    assert plugin.store.get("test:10001").to_dict() == before
+
+
+def test_explicit_delete_still_removes_timetable(plugin):
+    asyncio.run(_collect(plugin.cmd_schedule(_Event("/课表 导入 " + _generic_import_payload()))))
+    assert plugin.store.get("test:10001")
+    reply = asyncio.run(_collect(plugin.cmd_schedule(_Event("/课表 删除"))))
+    assert "已删除课表" in reply[0]
+    plugin.store.reload()
+    assert plugin.store.get("test:10001") is None
 
 
 @pytest.mark.parametrize("text", [
@@ -226,6 +262,15 @@ def test_term_date_commands_still_update(plugin, text):
     ("课表 Lite 有哪些功能？", [], True),
     ("介绍一下课表 Lite", [], True),
     ("课表有什么用？", [], True),
+    ("课表有什么功能", [], True),
+    ("课表删除后还能恢复不", [], True),
+    ("课表请假会影响提醒吗？", [], True),
+    ("/课表 放假 明天 会影响全群吗？", [], True),
+    ("/课表 放假 明天 校庆", [], False),
+    ("课表放假会影响全群吗？", [], True),
+    ("怎么导入 ICS？", [{"role": "user", "content": "我在用课表 Lite"}], True),
+    ("怎么导入 Python 模块？", [{"role": "user", "content": "我在用课表 Lite"}], False),
+    ("怎么导入联系人？", [{"role": "user", "content": "课表 Lite 怎么用？"}], False),
     ("请问课表插件能对接教务系统吗？", [], True),
     ("/课表 导入 ICS 支持吗？", [], True),
     ("课表怎么导入？", [{"role": "user", "content": "聊聊天气"}], True),

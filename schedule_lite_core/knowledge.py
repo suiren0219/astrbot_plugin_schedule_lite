@@ -38,9 +38,18 @@ def build_knowledge_prompt(markdown: str) -> str:
 [课表 Lite 内置知识库结束]"""
 
 
+_OVERVIEW = r"有(?:哪些|什么|啥)(?:功能|作用|用)|能(?:做什么|干啥)"
 _HELP_QUESTION = re.compile(
     r"怎么|怎样|如何|为什么|为啥|啥意思|什么意思|什么用|能不能|可不可以|是否|支持|"
-    r"教程|用法|求助|失败|报错|不生效|没反应|不对|不准|[?？]|(?:吗|么|嘛)[呀啊呢]*[?？。！!]*$"
+    r"教程|用法|求助|失败|报错|不生效|没反应|不对|不准|[?？]|(?:吗|么|嘛)[呀啊呢]*[?？。！!]*$|"
+    rf"能(?:恢复|找回)不[?？。！!]*$|会不会|{_OVERVIEW}"
+)
+# 日期之后通常是用户填写的请假原因或假期名，仅分流明确的功能咨询。
+_DATE_WORD = r"(?:\d{1,4}[./-]\d{1,2}(?:[./-]\d{1,2})?|今天|明天|后天|[下本这]?周[一二三四五六日天])"
+_EFFECT_QUESTION = re.compile(
+    rf"(?:{_DATE_WORD}(?:\s*[-~～—到至]?\s*{_DATE_WORD})?\s*)?(?:后|之后|这样)?\s*"
+    r"(?:会不会|是否|(?:还|也)?会|能)?\s*(?:影响|通知|提醒|收到|显示|计入|算入)\s*"
+    r"[^。！？?!\n]{0,32}(?:吗|么|不|[?？])[?？。！!]*"
 )
 _HELP_TARGET = re.compile(
     r"^(?:(?:lite|插件)\s*)?"
@@ -77,6 +86,8 @@ def is_help_question(text: str) -> bool:
         if nexio_code(tail) and re.search(r"口令|分享码|课程码|已上线|已开门", tail):
             return False
         return bool(_HELP_QUESTION.search(tail))
+    if command in ("请假", "leave", "放假", "holiday", "假期") and _EFFECT_QUESTION.fullmatch(tail):
+        return True
     if command in ("备注", "note", "请假", "leave"):
         # 备注和请假允许自由文本，只有完整的用法问句才分流。
         return bool(re.fullmatch(
@@ -86,14 +97,8 @@ def is_help_question(text: str) -> bool:
             r"(?:填|填写|写|提供|带|指定)(?:原因|理由|日期|课程名)(?:吗|么)?|"
             r"(?:要填|要写|要带|填什么|写什么)(?:原因|理由|日期|课程名)(?:吗|么)?)\s*[?？。！!]*", tail
         ))
-    if command in (
-        "销假", "leave_cancel", "调课", "adjust", "调休", "makeup", "补班",
-        "放假", "holiday", "假期", "提醒", "notify",
-        "订阅", "作息", "节次", "section", "sections",
-    ) and re.match(
-        r"(?:\d|@|今天|明天|后天|大后天|昨天|前天|(?:这|下|本)?周[一二三四五六日天])", tail
-    ):
-        return False
+    if command in ("放假", "holiday", "假期") and re.match(rf"{_DATE_WORD}|大后天|昨天|前天", tail):
+        return False  # 其余文字是用户填写的假期名称
     return bool(_HELP_QUESTION.search(tail))
 
 
@@ -125,19 +130,30 @@ def _context_text(content) -> str:
 def should_inject_knowledge(text: str, contexts=None) -> bool:
     """当前问题明确涉及插件，或紧接插件话题的相关追问时才注入。"""
     text = text.strip()
-    if not text or not _HELP_INTENT.search(text):
+    if not text:
         return False
     if text.lstrip("/").startswith("课表"):
         # 明确的课表命令由分流规则判定；参数内的问句不触发知识库。
         rest = text.lstrip("/")[2:].strip()
         if _HELP_TARGET.match(rest):
             return is_help_question(text)
-        if _FOLLOW_UP.fullmatch(rest) or re.fullmatch(r"(?:有)?什么(?:用|作用|功能)[?？。！!]*", rest):
+        if _FOLLOW_UP.fullmatch(rest) or re.fullmatch(rf"(?:{_OVERVIEW}|什么用)[?？。！!]*", rest):
             return True
+    if not _HELP_INTENT.search(text):
+        return False
     if _PLUGIN_NAME.search(text):
         return True
     if "课表" in text and _PLUGIN_FEATURE.search(text):
         return True
+    # 没有明确插件名时，“怎么导入”只能沿用课表相关对象，不能匹配任意新话题。
+    transfer = re.search(r"(?:导入|导出)\s*(.*)$", text)
+    if transfer and not re.fullmatch(
+        r"(?:我的|这个|一份|一个)?(?:ICS|iCalendar|JSON|CSV|WakeUp|Nexio|拾光|分享)?"
+        r"(?:的)?(?:课表|课程表|日历|文件|链接|口令|备份|数据)?(?:失败|呢|呀|啊|吗)?[?？。！!]*",
+        transfer[1], re.I,
+    ):
+        return False
+
     follow_up = bool(
         _FOLLOW_UP.fullmatch(text)
         or re.match(

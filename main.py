@@ -1251,6 +1251,17 @@ class ScheduleLitePlugin(Star):
             event.stop_event()
             return
 
+        # 无参操作不能忽略多余文字。即使关闭知识库也不把咨询当成修改。
+        if sub in ("delete", "abandon") and tail.strip():
+            action = "删除" if sub == "delete" else "翘课"
+            yield event.plain_result(f"未修改课表。/课表 {action} 不接受附加文字，发送 /课表 帮助 查看用法。")
+            return
+        if sub in (
+            "leave", "leave_cancel", "holiday", "term", "adjust", "makeup", "sections", "note"
+        ) and is_help_question(event.message_str or ""):
+            yield event.plain_result("未修改课表。发送 /课表 帮助 查看操作示例。")
+            return
+
         if sub == "help":
             async for item in self._h_help(event, tail.strip()):
                 yield item
