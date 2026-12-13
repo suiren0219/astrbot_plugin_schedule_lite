@@ -1463,11 +1463,19 @@ def test_query_late_when_tomorrow_has_no_class(plugin):
 
 
 def test_query_hint_includes_countdown_events(image_plugin):
-    """课上完后的提示条要带上重要日期倒数（四六级等）。"""
-    event = _Event("/课表 导入")
+    """课上完后的提示条要带上有效的重要日期倒数，并忽略已过期日期。"""
+    from datetime import datetime, timedelta
+
+    from schedule_lite_core.normalize import get_tz
+
+    now = datetime(2026, 11, 16, 22, tzinfo=get_tz("Asia/Shanghai"))
+    image_plugin._now = lambda: now
+    event = _Event("/课表")
     _seed_two_day_timetable(image_plugin)
-    _force_now(image_plugin, 22)
-    image_plugin._events = [{"name": "大学英语等级考试4", "date": "2026-12-12"}]
+    image_plugin._events = [
+        {"name": "已经过期", "date": (now.date() - timedelta(days=1)).isoformat()},
+        {"name": "大学英语等级考试4", "date": (now.date() + timedelta(days=9)).isoformat()},
+    ]
 
     captured = {}
 
@@ -1480,9 +1488,10 @@ def test_query_hint_includes_countdown_events(image_plugin):
 
     assert "明天早八" in captured.get("note", "")
     assert "大学英语等级考试4" in captured.get("note", "")
-    assert "还有" in captured.get("note", "")
-    # 文字版也要带上
+    assert "还有 9 天" in captured.get("note", "")
     assert any("大学英语等级考试4" in line for line in out)
+    assert "已经过期" not in captured["note"]
+    assert not any("已经过期" in line for line in out)
 
 
 def test_day_card_title_matches_query_date(image_plugin):
