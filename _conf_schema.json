@@ -143,6 +143,24 @@
     "default": true,
     "hint": "开启后 /课表、/课表 明天、/课表 @某人 都发图片卡片，避免长课表刷屏；关闭或生成失败时回到文字。"
   },
+  "query_holiday_reminder": {
+    "description": "🧳 查询时提示节前课表",
+    "type": "bool",
+    "default": false,
+    "hint": "假期开始前 1～2 天，查询自己今天或未来两天的课表时，附带假期前一天的简要安排：最多两条课程、课程总数和最后下课时间。依赖已缓存的节假日数据，不主动推送。"
+  },
+  "query_holiday_greeting": {
+    "description": "🌸 查询时附带节前祝福",
+    "type": "bool",
+    "default": false,
+    "hint": "假期开始前 1～2 天查询自己的近期课表时附带一句祝福，可与节前课表提示独立开关；清明使用平安寄语。依赖已缓存的节假日数据。"
+  },
+  "query_holiday_image": {
+    "description": "🖼️ 节前提示放进课表图片",
+    "type": "bool",
+    "default": false,
+    "hint": "开启后把已启用的节前课表提示和祝福放在图片底部；关闭时随图片另附简短文字。图片关闭、生成或发送失败时，提示随完整文字课表发送。"
+  },
   "image_background": {
     "description": "🖼️ 卡片背景图",
     "type": "string",
