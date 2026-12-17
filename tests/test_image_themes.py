@@ -44,6 +44,48 @@ def test_image_font_config_validation_and_defaults(image_plugin):
     assert image_plugin._image_font() == "auto"
 
 
+def test_festival_art_selection_and_local_assets():
+    expected = {
+        "新岁序开": "new_year",
+        "新春纳福": "lunar_new_year",
+        "雨润清明": "qingming",
+        "五一好时光": "labor_day",
+        "端午安康": "dragon_boat",
+        "月满人团圆": "mid_autumn",
+        "山河锦绣": "national_day",
+    }
+    for title, key in expected.items():
+        assert render._festival_art_key(title, "", "") == key
+        files, alpha = render.FESTIVAL_ART[key]
+        assert 0 < alpha < 1
+        for filename in files:
+            path = render.FESTIVAL_ART_DIR / filename
+            assert path.is_file(), f"缺少节日素材：{path}"
+    assert render._festival_art_key("普通标题", "", "") == ""
+    licenses = render.FESTIVAL_ART_DIR / "licenses"
+    for name in ("jubilee-MIT.txt", "game-icons-CC-BY-3.0.txt", "shuqikhor-MIT.txt", "fluentui-MIT.txt"):
+        assert (licenses / name).exists(), f"缺少许可文件：{name}"
+    sources = (render.FESTIVAL_ART_DIR / "SOURCES.md").read_text(encoding="utf-8")
+    assert "Icons made by Caro Asercion" in sources
+
+
+def test_festival_art_does_not_cover_courses(tmp_path):
+    from PIL import Image
+
+    if not render.available():
+        pytest.skip("本机没有可用的中文字体")
+    paths = render.render_day_card(
+        _rows(), tmp_path / "art",
+        title="端午安康", subtitle="2026/12/31 周四",
+        theme="festival", width=900,
+    )
+    with Image.open(paths[0]) as image:
+        # 课程区位于画面中部，素材只在页脚两侧；取中部像素确认未被素材底色覆盖。
+        mid = image.convert("RGB").crop((100, 260, 700, 520))
+        colors = mid.getcolors(maxcolors=1_000_000) or []
+        assert len(colors) > 8
+
+
 def test_theme_font_family_mapping():
     assert render._theme_font_family("fresh", "auto", "title") == "sans"
     assert render._theme_font_family("fresh", "auto", "body") == "sans"

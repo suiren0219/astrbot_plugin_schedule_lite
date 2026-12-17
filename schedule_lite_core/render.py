@@ -23,7 +23,71 @@ except Exception:  # noqa: BLE001
     Image = ImageDraw = ImageFont = None  # type: ignore
 
 SCALE = 2
-RENDER_VERSION = "3"
+RENDER_VERSION = "4"
+
+# 节日海报角落点缀：随插件分发、静态 PNG、无运行时网络请求。
+# 七套节日分别取预览阶段已核验授权的素材；清明、国庆为克制自绘排版/通用烟花。
+FESTIVAL_ART = {
+    "new_year": (("jubilee-new-years-day-mid.png",), 0.34),
+    "lunar_new_year": (("jubilee-lunar-new-year-mid.png",), 0.34),
+    "qingming": (("game-icons-willow-tree.png", "shuqikhor-rain.png"), 0.42),
+    "labor_day": (("jubilee-labor-day-mid.png",), 0.32),
+    "dragon_boat": (("jubilee-dragon-boat-festival-mid.png",), 0.36),
+    "mid_autumn": (("jubilee-mid-autumn-festival-mid.png",), 0.34),
+    "national_day": (("fluentui-fireworks_flat.png", "fluentui-sparkler_color.png"), 0.40),
+}
+FESTIVAL_ART_DIR = Path(__file__).resolve().parent / "festival_assets"
+
+
+def _festival_art_key(title: str, subtitle: str, note: str) -> str:
+    """按标题/副标题/提醒文本选择节日素材；无匹配时返回空串。"""
+    text = f"{title} {subtitle} {note}"
+    rules = (
+        ("national_day", ("国庆", "盛世华章", "山河锦绣")),
+        ("mid_autumn", ("中秋", "团圆", "月饼")),
+        ("dragon_boat", ("端午", "龙舟", "粽子", "蒲艾")),
+        ("labor_day", ("劳动节", "五一")),
+        ("qingming", ("清明", "雨润")),
+        ("lunar_new_year", ("春节", "新春", "正月", "纳福")),
+        ("new_year", ("元旦", "新年", "新岁")),
+    )
+    for key, words in rules:
+        if any(word in text for word in words):
+            return key
+    return ""
+
+
+def _overlay_festival_art(image: Any, width: int, height: int, key: str) -> Any:
+    """把节日素材作为低透明角落水印叠到底图；缺素材时原样返回。"""
+    entry = FESTIVAL_ART.get(key)
+    if not entry or not PIL_AVAILABLE:
+        return image
+    files, alpha = entry
+    base_w, base_h = _s(width), _s(height)
+    layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    placed = False
+    for index, filename in enumerate(files):
+        path = FESTIVAL_ART_DIR / filename
+        try:
+            with Image.open(path) as src:
+                art = src.convert("RGBA")
+        except Exception:  # noqa: BLE001
+            continue
+        target_w = int(base_w * (0.28 if index == 0 else 0.10))
+        ratio = target_w / max(art.width, 1)
+        art = art.resize((target_w, max(1, int(art.height * ratio))), Image.LANCZOS)
+        # 限制素材高度，避免盖住课程卡片。
+        max_h = int(base_h * 0.24)
+        if art.height > max_h:
+            art = art.resize((max(1, int(art.width * max_h / art.height)), max_h), Image.LANCZOS)
+        art.putalpha(art.getchannel("A").point(lambda value: int(value * alpha)))
+        if index == 0:
+            x, y = base_w - art.width - _s(12), base_h - art.height - _s(38)
+        else:
+            x, y = _s(14), base_h - art.height - _s(38)
+        layer.alpha_composite(art, (int(x), int(y)))
+        placed = True
+    return Image.alpha_composite(image, layer) if placed else image
 
 # Windows / Linux / macOS 常见中文字体
 FONT_PAIRS = (
@@ -1470,6 +1534,10 @@ def _render_styled_day_card(
         bg_color=style["page"],
         veil_color=_hex_rgb(style["page"]),
     )
+    if not fresh:
+        art_key = _festival_art_key(title, subtitle, next_note)
+        if art_key:
+            image = _overlay_festival_art(image, width, height, art_key)
 
     draw.rectangle((0, 0, _s(width), _s(8)), fill=style["top_bar"])
     head_color = _contrast_text(
