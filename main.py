@@ -1333,16 +1333,16 @@ class ScheduleLitePlugin(Star):
                 await self._save()
 
         date_text = " ".join(date_tokens).strip()
-        target_date = parse_query_date(date_text, self._now().date()) if date_text else self._now().date()
+        now = self._now()
+        today = now.date()
+        target_date = parse_query_date(date_text, today) if date_text else today
         if target_date is None:
             yield event.plain_result(
                 "日期没看懂。可以用：今天、明天、周一、下周三、9/1、2026-09-01"
             )
             return
 
-        now_min = self._query_half(target_date)
-        today = self._now().date()
-        now = self._now()
+        now_min = now.hour * 60 + now.minute if target_date == today else None
         hint = ""
         if not label and target_date == today:
             current_min = now.hour * 60 + now.minute
@@ -1352,11 +1352,20 @@ class ScheduleLitePlugin(Star):
                 event_lines = self._upcoming_event_lines(today, within_days=60)
                 if event_lines:
                     hint = "\n".join([hint, *event_lines[:2]])
+        holiday_notes = []
+        if not label and 0 <= (target_date - today).days <= 2:
+            holiday_notes = self._preholiday_notes(tt, today)
+        holiday_text = "\n".join(holiday_notes)
+        image_note = hint
+        if holiday_text and self._cfg("query_holiday_image", False):
+            image_note = "\n".join(part for part in (hint, holiday_text) if part)
         # 优先发图片卡片（长课表容易刷屏），关掉开关或生成失败时退回文字
         paths = self._render_day_card(
-            tt, target_date, label=label, now_min=now_min, next_note=hint
+            tt, target_date, label=label, now_min=now_min, next_note=image_note
         )
         if paths and await self._send_image_pages(event, paths, title="课表"):
+            if holiday_text and not self._cfg("query_holiday_image", False):
+                yield event.plain_result(holiday_text)
             return
         text = format_day(
             tt,
@@ -1364,12 +1373,14 @@ class ScheduleLitePlugin(Star):
             label=label,
             show_teacher=self._store_teacher(),
             show_location=self._show_location(),
-            today=self._now().date(),
+            today=today,
             holiday=self._calendar_for(target_date),
             now_min=now_min,
         )
         if hint:
             text += "\n\n🌅 " + hint
+        if holiday_text:
+            text += "\n\n" + holiday_text
         if tt.term_guessed and not label:
             text += (
                 "\n\n📅 这份课表的开学日期是按导入当天推算的。"
@@ -2455,6 +2466,69 @@ class ScheduleLitePlugin(Star):
         label = "明天早八" if (minutes_of(first.start) or 1440) <= max_start else "明天第一节课"
         return f"{label}：{first.start}-{first.end} {first.course.name}"
 
+    def _preholiday_notes(self, tt: Timetable, today: date) -> list[str]:
+        """假期开始前 1～2 天查询时，附带前一天的安排；只读取本地缓存。"""
+        reminder = bool(self._cfg("query_holiday_reminder", False))
+        greeting = bool(self._cfg("query_holiday_greeting", False))
+        if not (reminder or greeting) or not self._cfg("holiday_enabled", True):
+            return []
+        current = self._calendar_for(today)
+        if current is not None and current.is_off(today):
+            return []
+        for offset in (1, 2):
+            start = today + timedelta(days=offset)
+            calendar = self._calendar_for(start)
+            if calendar is None or not calendar.is_off(start):
+                continue
+            eve = start - timedelta(days=1)
+            eve_calendar = self._calendar_for(eve)
+            if eve_calendar is not None and eve_calendar.is_off(eve):
+                continue
+            name = " ".join(calendar.label(start).split())[:24] or "假期"
+            lines = []
+            if reminder:
+                lines.append(f"放假准备 · {name} {start:%m/%d} 起放假")
+                prefix = f"{eve:%m/%d} {weekday_cn(eve)}"
+                _week, state = week_state(tt, eve)
+                if state == "before":
+                    lines.append(f"{prefix} · 学期尚未开始")
+                elif state == "after":
+                    lines.append(f"{prefix} · 本学期课程已结束")
+                elif tt.holiday_on(eve):
+                    lines.append(f"{prefix} · 已设置个人放假，没有课")
+                else:
+                    items = day_entries(tt, eve, eve_calendar)
+                    if not items:
+                        lines.append(f"{prefix} · 没有课，可提前安排假期")
+                    else:
+                        last = max(items, key=lambda item: minutes_of(item.end) or 0)
+                        leave = " · 已请假" if tt.leave_on(eve) else ""
+                        lines.append(
+                            f"{prefix} · 共 {len(items)} 节，最后 {last.end} 下课{leave}"
+                        )
+                        for item in items[:2]:
+                            marks = []
+                            if item.moved:
+                                marks.append("调课")
+                            if is_abandoned(tt, item.course, item.start, eve):
+                                marks.append("翘课")
+                            suffix = f"（{'·'.join(marks)}）" if marks else ""
+                            course_name = " ".join(item.course.name.split())[:36]
+                            lines.append(f"{item.start}-{item.end} {course_name}{suffix}")
+                        if len(items) > 2:
+                            lines[-1] += f"；另有 {len(items) - 2} 节"
+            if greeting:
+                if "清明" in name:
+                    lines.append("清明将至，愿你平安顺遂，出行留意安全。")
+                elif "元旦" in name:
+                    lines.append("提前祝你元旦快乐，新的一年顺顺利利～")
+                elif "端午" in name:
+                    lines.append("提前祝你端午安康，假期好好休息～")
+                else:
+                    lines.append(f"{name}将至，愿你假期愉快，出行平安～")
+            return lines
+        return []
+
     def _render_day_card(
         self,
         tt: Timetable,
@@ -2473,11 +2547,8 @@ class ScheduleLitePlugin(Star):
             return []
         calendar = self._calendar_for(d)
         items = day_entries(tt, d, calendar)
-        empty_text = ""
-        if not items:
-            if not next_note:
-                return []
-            empty_text = "今天没有课～"
+        if not items and not next_note:
+            return []
         # 只在查今天时找当前课和下一节；day_entries 已按开始时间排序
         current_idx = next_idx = -1
         if items and now_min is not None:
@@ -2539,6 +2610,15 @@ class ScheduleLitePlugin(Star):
             day_word = f"{d:%m/%d}"
         card_title = f"{label} · {day_word}课表" if label else f"{day_word}课表"
         card_empty = "今天没有课～" if day_delta == 0 else f"{day_word}没有课～"
+        if not items:
+            if state == "before":
+                card_empty = "学期还没开始"
+            elif state == "after":
+                card_empty = "本学期课程已结束"
+            elif tt.holiday_on(d):
+                card_empty = "这天已设置个人放假～"
+            elif calendar is not None and calendar.is_off(d):
+                card_empty = f"{calendar.label(d) or '法定假日'}放假～"
         try:
             cache_dir = self._plugin_data_dir() / "cache" / "day"
             return render_mod.render_day_card(
@@ -2548,7 +2628,7 @@ class ScheduleLitePlugin(Star):
                 subtitle=subtitle,
                 footer_note=footer,
                 next_note=next_note,
-                empty_text=empty_text or card_empty,
+                empty_text=card_empty,
                 width=self._image_width(),
                 font_path=self._font_path(),
                 background=self._image_background(),
@@ -4201,6 +4281,9 @@ class ScheduleLitePlugin(Star):
         "everyone_image",
         "avatar_enabled",
         "query_image",
+        "query_holiday_reminder",
+        "query_holiday_greeting",
+        "query_holiday_image",
         "image_background",
         "image_background_dim",
         "image_scrim",
@@ -4235,7 +4318,10 @@ class ScheduleLitePlugin(Star):
     )
 
     def _settings_view(self) -> dict:
-        return {key: self._cfg(key, None) for key in self._SETTING_KEYS}
+        return {
+            key: self._cfg(key, False if key.startswith("query_holiday_") else None)
+            for key in self._SETTING_KEYS
+        }
 
     def _set_config_value(self, key: str, value) -> None:
         try:
@@ -4263,6 +4349,9 @@ class ScheduleLitePlugin(Star):
                 "everyone_image",
                 "avatar_enabled",
                 "query_image",
+                "query_holiday_reminder",
+                "query_holiday_greeting",
+                "query_holiday_image",
                 "image_dark",
                 "help_image",
                 "prefer_web_help",
