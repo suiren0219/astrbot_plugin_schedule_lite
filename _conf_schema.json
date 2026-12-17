@@ -184,6 +184,42 @@
     "default": false,
     "hint": "卡片用深色底、浅色字，配深色背景图更和谐。开自定义背景时会改用深色蒙层。"
   },
+  "image_theme": {
+    "description": "🎨 图片美术主题",
+    "type": "string",
+    "default": "auto",
+    "options": [
+      "auto",
+      "fresh",
+      "festival",
+      "classic"
+    ],
+    "labels": [
+      "自动（日常清爽，节前切换海报）",
+      "日常清爽",
+      "节日海报",
+      "经典旧版"
+    ],
+    "hint": "自动模式平时使用蓝白「清爽课表」单列卡片，法定假日及开始前 1～2 天自动切换为暖纸朱红「节日海报」；需要读取节假日缓存。"
+  },
+  "image_font": {
+    "description": "🔤 图片字体风格",
+    "type": "string",
+    "default": "auto",
+    "options": [
+      "auto",
+      "sans",
+      "serif",
+      "wenkai"
+    ],
+    "labels": [
+      "跟随主题（日常黑体 / 节日宋体标题）",
+      "现代黑体",
+      "节日宋体标题",
+      "霞鹜文楷标题"
+    ],
+    "hint": "标题和课程名使用所选字体，时间与说明仍用黑体保证清晰。可把 SourceHanSansCN-Regular.otf、SourceHanSerifCN-SemiBold.otf、LXGWWenKai-Regular.ttf 等字体放到插件数据目录 fonts/ 下，无需改系统字体；找不到时自动回退。"
+  },
   "image_scrim": {
     "description": "🕶️ 背景遮罩强度",
     "type": "int",
@@ -221,7 +257,7 @@
     "description": "🔤 自定义中文字体路径",
     "type": "string",
     "default": "",
-    "hint": "留空会自动查找微软雅黑/黑体/思源黑体等。Linux 服务器没装中文字体时请填一个 .ttf/.ttc/.otf 的绝对路径。"
+    "hint": "留空会按图片字体风格自动查找微软雅黑/思源黑体/宋体等，并优先使用插件数据目录 fonts/ 下的字体文件。填 .ttf/.ttc/.otf 绝对路径时作为统一字体，优先级最高。"
   },
   "everyone_page_size": {
     "description": "👥 每页显示人数",
