@@ -7,3 +7,7 @@
 *.zip binary
 *.ttf binary
 *.otf binary
+
+docs/promo/ export-ignore
+tests/ export-ignore
+.github/ export-ignore
