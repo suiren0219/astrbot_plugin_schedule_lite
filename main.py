@@ -435,6 +435,33 @@ class ScheduleLitePlugin(Star):
     def _font_path(self) -> str:
         return str(self._cfg("font_path", "") or "")
 
+    def _fonts_dir(self) -> str:
+        """数据目录 fonts/ 可选字体目录；存在时优先于系统字体。"""
+        path = self._plugin_data_dir() / "fonts"
+        return str(path) if path.is_dir() else ""
+
+    def _image_font(self) -> str:
+        value = str(self._cfg("image_font", "auto") or "auto").strip().lower()
+        return value if value in ("auto", "sans", "serif", "wenkai") else "auto"
+
+    def _is_festival_date(self, day: date) -> bool:
+        """法定假日当天及开始前 1～2 天使用节日主题，仅读取本地缓存。"""
+        if not self._cfg("holiday_enabled", True):
+            return False
+        for offset in range(0, 3):
+            target = day + timedelta(days=offset)
+            calendar = self._calendar_for(target)
+            if calendar is not None and calendar.is_off(target):
+                return True
+        return False
+
+    def _image_theme(self, day: date | None = None) -> str:
+        mode = str(self._cfg("image_theme", "auto") or "auto").strip().lower()
+        if mode in ("fresh", "festival", "classic"):
+            return mode
+        target = day or self._now().date()
+        return "festival" if self._is_festival_date(target) else "fresh"
+
     def _image_width(self) -> int:
         try:
             return max(720, min(int(self._cfg("image_width", 900)), 1200))
@@ -2386,7 +2413,9 @@ class ScheduleLitePlugin(Star):
         yield event.plain_result(markdown)
 
     def _image_enabled(self, key: str) -> bool:
-        return bool(self._cfg(key, True)) and render_mod.available(self._font_path())
+        return bool(self._cfg(key, True)) and render_mod.available(
+            self._font_path(), self._image_font(), self._fonts_dir()
+        )
 
     def _image_background(self) -> str:
         """解析卡片背景图路径：支持绝对路径，也接受数据目录内的相对路径。"""
@@ -2438,6 +2467,9 @@ class ScheduleLitePlugin(Star):
                 dark=self._image_dark(),
                 scrim=self._image_scrim(),
                 image_quality=self._image_quality(),
+                theme=self._image_theme(),
+                font_family=self._image_font(),
+                fonts_dir=self._fonts_dir(),
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[{PLUGIN_NAME}] 课表图片生成失败: {e}")
@@ -2636,6 +2668,9 @@ class ScheduleLitePlugin(Star):
                 dark=self._image_dark(),
                 scrim=self._image_scrim(),
                 image_quality=self._image_quality(),
+                theme=self._image_theme(d),
+                font_family=self._image_font(),
+                fonts_dir=self._fonts_dir(),
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[{PLUGIN_NAME}] 课表卡片生成失败: {e}")
@@ -2865,6 +2900,9 @@ class ScheduleLitePlugin(Star):
                 name_size=17,
                 sub_size=13,
                 file_prefix="rank",
+                theme=self._image_theme(),
+                font_family=self._image_font(),
+                fonts_dir=self._fonts_dir(),
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[{PLUGIN_NAME}] 排行卡片生成失败: {e}")
@@ -2890,6 +2928,9 @@ class ScheduleLitePlugin(Star):
                 columns=2,
                 cell_h=64,
                 rows_per_col=10,
+                theme=self._image_theme(),
+                font_family=self._image_font(),
+                fonts_dir=self._fonts_dir(),
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[{PLUGIN_NAME}] 网格卡片生成失败: {e}")
@@ -4289,6 +4330,8 @@ class ScheduleLitePlugin(Star):
         "image_scrim",
         "image_quality",
         "image_dark",
+        "image_theme",
+        "image_font",
         "help_image",
         "prefer_web_help",
         "image_width",
@@ -4318,8 +4361,15 @@ class ScheduleLitePlugin(Star):
     )
 
     def _settings_view(self) -> dict:
+        defaults = {"image_theme": "auto", "image_font": "auto"}
         return {
-            key: self._cfg(key, False if key.startswith("query_holiday_") else None)
+            key: self._cfg(
+                key,
+                defaults.get(
+                    key,
+                    False if key.startswith("query_holiday_") else None,
+                ),
+            )
             for key in self._SETTING_KEYS
         }
 
@@ -4389,6 +4439,18 @@ class ScheduleLitePlugin(Star):
                         str(value)
                         if str(value) in ("all", "whitelist", "blacklist")
                         else "all"
+                    )
+                elif key == "image_theme":
+                    value = (
+                        str(value)
+                        if str(value) in ("auto", "fresh", "festival", "classic")
+                        else "auto"
+                    )
+                elif key == "image_font":
+                    value = (
+                        str(value)
+                        if str(value) in ("auto", "sans", "serif", "wenkai")
+                        else "auto"
                     )
                 else:
                     value = str(value or "")

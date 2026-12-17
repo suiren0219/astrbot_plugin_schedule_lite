@@ -141,6 +141,22 @@
             <label class="setting"><span><b>显示上课地点</b><small>默认关闭</small></span><input type="checkbox" id="set-show-location"></label>
             <label class="setting"><span><b>课表查询用图片</b><small>/课表 发卡片，失败回退文字</small></span><input type="checkbox" id="set-query-image"></label>
             <label class="setting"><span><b>图片深色模式</b><small>深色底浅色字，配深色背景</small></span><input type="checkbox" id="set-image-dark"></label>
+            <label class="setting"><span><b>图片主题</b><small>日常清爽 / 节前自动海报</small></span>
+              <select class="input" id="set-image-theme">
+                <option value="auto">自动（日常清爽，节前切换海报）</option>
+                <option value="fresh">日常清爽</option>
+                <option value="festival">节日海报</option>
+                <option value="classic">经典旧版</option>
+              </select>
+            </label>
+            <label class="setting"><span><b>图片字体</b><small>标题字体；时间正文仍用黑体</small></span>
+              <select class="input" id="set-image-font">
+                <option value="auto">跟随主题（日常黑体 / 节日宋体）</option>
+                <option value="sans">现代黑体</option>
+                <option value="serif">节日宋体标题</option>
+                <option value="wenkai">霞鹜文楷标题</option>
+              </select>
+            </label>
             <label class="setting"><span><b>群友状态图片</b><small>失败自动退回文字</small></span><input type="checkbox" id="set-everyone-image"></label>
             <label class="setting"><span><b>QQ 头像</b><small>失败回退首字母</small></span><input type="checkbox" id="set-avatar"></label>
             <label class="setting wide"><span><b>帮助合并转发图片</b><small>/课表 帮助</small></span><input type="checkbox" id="set-help-image"></label>

@@ -53,8 +53,147 @@ FONT_PAIRS = (
     ),
 )
 
+# 节日海报的宋体标题栈，缺失时回退到上面的黑体。
+SERIF_FONT_PAIRS = (
+    ("C:/Windows/Fonts/simsun.ttc", "C:/Windows/Fonts/simsun.ttc"),
+    ("C:/Windows/Fonts/STSONG.TTF", "C:/Windows/Fonts/STSONG.TTF"),
+    (
+        "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc",
+    ),
+    (
+        "/usr/share/fonts/truetype/noto/NotoSerifCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSerifCJK-Bold.ttc",
+    ),
+    (
+        "/usr/share/fonts/opentype/noto/NotoSerifCJKsc-Regular.otf",
+        "/usr/share/fonts/opentype/noto/NotoSerifCJKsc-Bold.otf",
+    ),
+    (
+        "/usr/share/fonts/truetype/arphic/uming.ttc",
+        "/usr/share/fonts/truetype/arphic/uming.ttc",
+    ),
+)
+
+WENKAI_FONT_PAIRS = (
+    ("C:/Windows/Fonts/LXGWWenKai-Regular.ttf", "C:/Windows/Fonts/LXGWWenKai-Medium.ttf"),
+    ("/usr/share/fonts/truetype/lxgw-wenkai/LXGWWenKai-Regular.ttf",
+     "/usr/share/fonts/truetype/lxgw-wenkai/LXGWWenKai-Medium.ttf"),
+    ("/usr/share/fonts/lxgw-wenkai/LXGWWenKai-Regular.ttf",
+     "/usr/share/fonts/lxgw-wenkai/LXGWWenKai-Medium.ttf"),
+)
+
+FONT_STACKS = {
+    "sans": FONT_PAIRS,
+    "serif": SERIF_FONT_PAIRS,
+    "wenkai": WENKAI_FONT_PAIRS,
+}
+
+# 数据目录 fonts/ 下优先使用的字体文件名；用户不必改系统字体。
+FONT_FILES = {
+    "sans": {
+        "regular": ("SourceHanSansCN-Regular.otf", "NotoSansCJK-Regular.ttc", "msyh.ttc"),
+        "bold": ("SourceHanSansCN-Bold.otf", "NotoSansCJK-Bold.ttc", "msyhbd.ttc"),
+    },
+    "serif": {
+        "regular": ("SourceHanSerifCN-Regular.otf", "NotoSerifCJK-Regular.ttc", "simsun.ttc"),
+        "bold": (
+            "SourceHanSerifCN-SemiBold.otf",
+            "SourceHanSerifCN-Bold.otf",
+            "NotoSerifCJK-Bold.ttc",
+            "simsun.ttc",
+        ),
+    },
+    "wenkai": {
+        "regular": ("LXGWWenKai-Regular.ttf", "LXGWWenKai-Light.ttf"),
+        "bold": ("LXGWWenKai-Medium.ttf", "LXGWWenKai-Regular.ttf"),
+    },
+}
+
 _font_cache: dict[tuple[str, int], Any] = {}
 _pair_cache: dict[str, tuple[str, str]] = {}
+
+
+def _font_family_choice(font_family: str = "auto") -> str:
+    choice = str(font_family or "auto").strip().lower()
+    return choice if choice in ("auto", "sans", "serif", "wenkai") else "auto"
+
+
+def _theme_font_family(theme: str, font_family: str, role: str) -> str:
+    """字体风格：auto 跟随主题，显式选宋体/文楷时用于标题与课程名，正文仍用黑体。"""
+    choice = _font_family_choice(font_family)
+    if choice in ("sans", "serif", "wenkai"):
+        return choice if role == "title" else "sans"
+    if str(theme or "").strip().lower() == "festival":
+        return "serif" if role == "title" else "sans"
+    return "sans"
+
+
+def _font_pair(
+    custom: str = "",
+    family: str = "auto",
+    fonts_dir: str = "",
+    role: str = "body",
+) -> tuple[str, str]:
+    key = f"{custom}|{family}|{fonts_dir}|{role}"
+    if key in _pair_cache:
+        return _pair_cache[key]
+    if custom:
+        path = Path(custom)
+        if path.is_file():
+            _pair_cache[key] = (str(path), str(path))
+            return _pair_cache[key]
+    family = family if family in FONT_STACKS else "sans"
+    if fonts_dir:
+        folder = Path(fonts_dir)
+        names = FONT_FILES.get(family, FONT_FILES["sans"])
+        regular = next(
+            (str(folder / name) for name in names["regular"] if (folder / name).is_file()),
+            "",
+        )
+        bold = next(
+            (str(folder / name) for name in names["bold"] if (folder / name).is_file()),
+            "",
+        )
+        if not regular:
+            regular = bold
+        if regular:
+            _pair_cache[key] = (regular, bold or regular)
+            return _pair_cache[key]
+    for regular, bold in FONT_STACKS.get(family, FONT_PAIRS):
+        if Path(regular).is_file():
+            pair = (regular, bold if Path(bold).is_file() else regular)
+            _pair_cache[key] = pair
+            return pair
+    if family != "sans":
+        for regular, bold in FONT_PAIRS:
+            if Path(regular).is_file():
+                pair = (regular, bold if Path(bold).is_file() else regular)
+                _pair_cache[key] = pair
+                return pair
+    _pair_cache[key] = ("", "")
+    return _pair_cache[key]
+
+
+def _theme_font_pairs(
+    theme: str = "classic",
+    font_path: str = "",
+    font_family: str = "auto",
+    fonts_dir: str = "",
+) -> tuple[str, str, str]:
+    """返回 (正文字体, 正文粗体, 标题粗体)。自定义 font_path 优先级最高。"""
+    body_family = _theme_font_family(theme, font_family, "body")
+    title_family = _theme_font_family(theme, font_family, "title")
+    body_regular, body_bold = _font_pair(font_path, body_family, fonts_dir, "body")
+    _title_regular, title_bold = _font_pair(font_path, title_family, fonts_dir, "title")
+    return body_regular, body_bold, title_bold or body_bold
+
+
+def available(font_path: str = "", font_family: str = "auto", fonts_dir: str = "") -> bool:
+    if not PIL_AVAILABLE:
+        return False
+    regular, _ = _font_pair(font_path, _font_family_choice(font_family), fonts_dir, "body")
+    return bool(regular)
 
 STATUS_STYLE = {
     0: ("#6D28D9", "#EDE9FE"),  # 分身中
@@ -70,31 +209,6 @@ AVATAR_COLORS = (
     "#2563EB", "#7C3AED", "#DB2777", "#EA580C",
     "#059669", "#0891B2", "#4F46E5", "#B45309",
 )
-
-
-def _font_pair(custom: str = "") -> tuple[str, str]:
-    key = custom or ""
-    if key in _pair_cache:
-        return _pair_cache[key]
-    if custom:
-        path = Path(custom)
-        if path.is_file():
-            _pair_cache[key] = (str(path), str(path))
-            return _pair_cache[key]
-    for regular, bold in FONT_PAIRS:
-        if Path(regular).is_file():
-            pair = (regular, bold if Path(bold).is_file() else regular)
-            _pair_cache[key] = pair
-            return pair
-    _pair_cache[key] = ("", "")
-    return _pair_cache[key]
-
-
-def available(font_path: str = "") -> bool:
-    if not PIL_AVAILABLE:
-        return False
-    regular, _ = _font_pair(font_path)
-    return bool(regular)
 
 
 def _font(path: str, size: int):
@@ -478,6 +592,8 @@ def _new_page(
     background_dim: int = 55,
     dark: bool = False,
     scrim: int = 45,
+    bg_color: str = "",
+    veil_color: tuple[int, int, int] = (255, 255, 255),
 ) -> tuple[Any, Any, Any]:
     """创建画布，返回 (底图, 覆盖层, draw)。
 
@@ -486,7 +602,7 @@ def _new_page(
     size = (_s(width), _s(height))
     bg = _load_background(background, width, height)
     if bg is None:
-        base = Image.new("RGBA", size, "#0F172A" if dark else "#FFFFFF")
+        base = Image.new("RGBA", size, bg_color or ("#0F172A" if dark else "#FFFFFF"))
     else:
         base = bg.convert("RGBA")
         try:
@@ -503,7 +619,7 @@ def _new_page(
             mask = Image.new("RGBA", size, (8, 12, 24, int(alpha)))
             base = Image.alpha_composite(base, mask)
         else:
-            veil = Image.new("RGBA", size, (255, 255, 255) + (int(dim / 100 * 235),))
+            veil = Image.new("RGBA", size, veil_color + (int(dim / 100 * 235),))
             base = Image.alpha_composite(base, veil)
     overlay = Image.new("RGBA", size, (0, 0, 0, 0))
     return base, overlay, ImageDraw.Draw(overlay)
@@ -856,8 +972,11 @@ def render_everyone(
     dark: bool = False,
     image_quality: int = 85,
     scrim: int = 45,
+    theme: str = "classic",
+    font_family: str = "auto",
+    fonts_dir: str = "",
 ) -> list[Path]:
-    if not available(font_path):
+    if not available(font_path, font_family, fonts_dir):
         return []
     if not entries:
         entries = [
@@ -869,7 +988,7 @@ def render_everyone(
                 "sub": "发送 /课表 导入 开始使用",
             }
         ]
-    regular, bold = _font_pair(font_path)
+    regular, bold, title_bold = _theme_font_pairs(theme, font_path, font_family, fonts_dir)
     out = Path(out_dir)
     # 缓存按天分目录：当天查询只看当天这一类，旧目录自动清理
     day_dir = out / time.strftime("%Y%m%d")
@@ -892,7 +1011,7 @@ def render_everyone(
     if current:
         pages.append(current)
 
-    style = CARD_STYLE[dark]
+    style = _theme_style(theme, dark)
     status_style = STATUS_STYLE_DARK if dark else STATUS_STYLE
     stamp = time.strftime("%Y%m%d%H%M%S") + f"{int(time.time() * 1000) % 1000:03d}"
     paths: list[Path] = []
@@ -920,18 +1039,32 @@ def render_everyone(
         if pending_rows:
             height += cell_h + cell_gap
         image, overlay, draw = _new_page(
-            width, height, background, background_dim, dark, scrim
+            width,
+            height,
+            background,
+            background_dim,
+            dark,
+            scrim,
+            bg_color=style["page"],
+            veil_color=_hex_rgb(style["page"]),
         )
 
-        draw.rectangle((0, 0, _s(width), _s(8)), fill="#2563EB")
-        head_color = _contrast_text(image, (0, 0, _s(width), _s(150)))
+        draw.rectangle((0, 0, _s(width), _s(8)), fill=style["top_bar"])
+        head_color = _contrast_text(
+            image, (0, 0, _s(width), _s(150)), style["title"], style["title_on_dark"]
+        )
         sub_color = style["subtitle"] if head_color == style["title"] else style["subtitle_on_dark"]
         brand_color = style["brand"] if head_color == style["title"] else style["brand_dark_bg"]
-        draw.text((_s(48), _s(34)), "SCHEDULE LITE", font=_font(bold, _s(15)), fill=brand_color)
+        draw.text(
+            (_s(48), _s(34)),
+            "课表 LITE" if theme in ("fresh", "festival") else "SCHEDULE LITE",
+            font=_font(bold, _s(15)),
+            fill=brand_color,
+        )
         draw.text(
             (_s(48), _s(58)),
-            _strip_unrenderable(_font(bold, _s(36)), title),
-            font=_font(bold, _s(36)),
+            _strip_unrenderable(_font(title_bold, _s(36)), title),
+            font=_font(title_bold, _s(36)),
             fill=head_color,
         )
         if subtitle:
@@ -1012,16 +1145,21 @@ def render_everyone(
                     hours = entry.get("hours")
                     note = f"{hours:.1f} 小时" if isinstance(hours, (int, float)) else "无课"
                     note = _ellipsize(draw, note, _font(regular, _s(12)), _s(name_w))
-                    draw.text((_s(name_x), y + _s(31)), note, font=_font(regular, _s(12)), fill="#94A3B8")
+                    draw.text((_s(name_x), y + _s(31)), note, font=_font(regular, _s(12)), fill=style["sub"])
                 y += _s(chip_h + chip_gap)
         flush_rows()
 
         draw.line(
             (_s(48), _s(height - 52), _s(width - 48), _s(height - 52)),
-            fill="#E2E8F0",
+            fill=style["divider"],
             width=_s(1),
         )
-        footer_color = _contrast_text(image, (0, _s(height - 64), _s(width), _s(height)), "#94A3B8", "#E2E8F0")
+        footer_color = _contrast_text(
+            image,
+            (0, _s(height - 64), _s(width), _s(height)),
+            style["footer"],
+            style["footer_on_dark"],
+        )
         draw.text((_s(48), _s(height - 40)), footer_note, font=_font(regular, _s(14)), fill=footer_color)
         if len(pages) > 1:
             label = f"{page_no} / {len(pages)}"
@@ -1066,8 +1204,8 @@ STATUS_STYLE_DARK = {
     6: ("#93C5FD", (59, 130, 246, 110)),   # 请假中
 }
 
-# 卡片整体配色：light / dark
-CARD_STYLE = {
+# 卡片整体配色：classic（旧版）/ fresh（日常清爽）/ festival（节日海报）
+CLASSIC_CARD_STYLE = {
     False: {
         "surface": (248, 250, 252, 238),
         "outline": (226, 232, 240, 255),
@@ -1082,11 +1220,17 @@ CARD_STYLE = {
         "brand": "#2563EB",
         "brand_dark_bg": "#BFDBFE",
         "title": "#0F172A",
+        "title_on_dark": "#F8FAFC",
         "subtitle": "#64748B",
         "subtitle_on_dark": "#E2E8F0",
         "footer": "#94A3B8",
         "footer_on_dark": "#E2E8F0",
         "empty": "#64748B",
+        "page": "#FFFFFF",
+        "accent": "#2563EB",
+        "top_bar": "#2563EB",
+        "row_fill": (248, 250, 252, 238),
+        "row_outline": (226, 232, 240, 255),
     },
     True: {
         "surface": (30, 41, 59, 235),
@@ -1102,13 +1246,460 @@ CARD_STYLE = {
         "brand": "#93C5FD",
         "brand_dark_bg": "#93C5FD",
         "title": "#F8FAFC",
+        "title_on_dark": "#F8FAFC",
         "subtitle": "#94A3B8",
         "subtitle_on_dark": "#94A3B8",
         "footer": "#94A3B8",
         "footer_on_dark": "#94A3B8",
         "empty": "#94A3B8",
+        "page": "#0F172A",
+        "accent": "#93C5FD",
+        "top_bar": "#2563EB",
+        "row_fill": (30, 41, 59, 235),
+        "row_outline": (51, 65, 85, 255),
     },
 }
+
+FRESH_CARD_STYLE = {
+    False: {
+        "surface": (255, 255, 255, 220),
+        "outline": (223, 231, 239, 255),
+        "name": "#172534",
+        "main": "#334155",
+        "sub": "#556579",
+        "time": "#556579",
+        "muted": "#556579",
+        "divider": (223, 231, 239, 255),
+        "band_fill": (234, 242, 253, 230),
+        "band_text": "#185CAB",
+        "brand": "#185CAB",
+        "brand_dark_bg": "#9EC6FA",
+        "title": "#172534",
+        "title_on_dark": "#EFF5FB",
+        "subtitle": "#556579",
+        "subtitle_on_dark": "#E2E8F0",
+        "footer": "#64748B",
+        "footer_on_dark": "#E2E8F0",
+        "empty": "#556579",
+        "page": "#F8FAFD",
+        "accent": "#185CAB",
+        "top_bar": "#185CAB",
+        "row_fill": (255, 255, 255, 220),
+        "row_outline": (223, 231, 239, 255),
+    },
+    True: {
+        "surface": (25, 38, 56, 220),
+        "outline": (50, 67, 90, 255),
+        "name": "#EFF5FB",
+        "main": "#D5E1EE",
+        "sub": "#ACBED1",
+        "time": "#ACBED1",
+        "muted": "#ACBED1",
+        "divider": (50, 67, 90, 255),
+        "band_fill": (35, 59, 88, 230),
+        "band_text": "#9EC6FA",
+        "brand": "#9EC6FA",
+        "brand_dark_bg": "#9EC6FA",
+        "title": "#EFF5FB",
+        "title_on_dark": "#EFF5FB",
+        "subtitle": "#ACBED1",
+        "subtitle_on_dark": "#ACBED1",
+        "footer": "#ACBED1",
+        "footer_on_dark": "#ACBED1",
+        "empty": "#ACBED1",
+        "page": "#111C2A",
+        "accent": "#9EC6FA",
+        "top_bar": "#2E5C8A",
+        "row_fill": (25, 38, 56, 220),
+        "row_outline": (50, 67, 90, 255),
+    },
+}
+
+FESTIVAL_CARD_STYLE = {
+    False: {
+        "surface": (255, 249, 240, 215),
+        "outline": (223, 209, 191, 255),
+        "name": "#332522",
+        "main": "#4A3630",
+        "sub": "#75615A",
+        "time": "#75615A",
+        "muted": "#75615A",
+        "divider": (223, 209, 191, 255),
+        "band_fill": (246, 226, 213, 230),
+        "band_text": "#983A2B",
+        "brand": "#983A2B",
+        "brand_dark_bg": "#F0C28E",
+        "title": "#332522",
+        "title_on_dark": "#FFF2E0",
+        "subtitle": "#75615A",
+        "subtitle_on_dark": "#D3B8AA",
+        "footer": "#75615A",
+        "footer_on_dark": "#D3B8AA",
+        "empty": "#75615A",
+        "page": "#F6EFE4",
+        "accent": "#983A2B",
+        "top_bar": "#983A2B",
+        "row_fill": (255, 249, 240, 215),
+        "row_outline": (223, 209, 191, 255),
+    },
+    True: {
+        "surface": (59, 39, 36, 215),
+        "outline": (101, 70, 59, 255),
+        "name": "#FFF2E0",
+        "main": "#E8D5C8",
+        "sub": "#D3B8AA",
+        "time": "#D3B8AA",
+        "muted": "#D3B8AA",
+        "divider": (101, 70, 59, 255),
+        "band_fill": (84, 52, 44, 230),
+        "band_text": "#F0C28E",
+        "brand": "#F0C28E",
+        "brand_dark_bg": "#F0C28E",
+        "title": "#FFF2E0",
+        "title_on_dark": "#FFF2E0",
+        "subtitle": "#D3B8AA",
+        "subtitle_on_dark": "#D3B8AA",
+        "footer": "#D3B8AA",
+        "footer_on_dark": "#D3B8AA",
+        "empty": "#D3B8AA",
+        "page": "#2D1D1B",
+        "accent": "#F0C28E",
+        "top_bar": "#B86B47",
+        "row_fill": (59, 39, 36, 215),
+        "row_outline": (101, 70, 59, 255),
+    },
+}
+
+THEME_STYLES = {
+    "classic": CLASSIC_CARD_STYLE,
+    "fresh": FRESH_CARD_STYLE,
+    "festival": FESTIVAL_CARD_STYLE,
+}
+CARD_STYLE = CLASSIC_CARD_STYLE
+
+
+def _theme_style(theme: str = "classic", dark: bool = False) -> dict:
+    name = str(theme or "classic").strip().lower()
+    if name not in THEME_STYLES:
+        name = "classic"
+    return THEME_STYLES[name][bool(dark)]
+
+
+def _hex_rgb(value: str) -> tuple[int, int, int]:
+    text = str(value or "").lstrip("#")
+    if len(text) == 3:
+        text = "".join(ch * 2 for ch in text)
+    try:
+        return (int(text[0:2], 16), int(text[2:4], 16), int(text[4:6], 16))
+    except (ValueError, IndexError):
+        return (255, 255, 255)
+
+
+def _render_styled_day_card(
+    rows: Sequence[dict],
+    out_dir: str | Path,
+    *,
+    title: str,
+    subtitle: str,
+    footer_note: str,
+    next_note: str,
+    empty_text: str,
+    width: int,
+    font_path: str,
+    background: str,
+    background_dim: int,
+    dark: bool,
+    image_quality: int,
+    scrim: int,
+    theme: str,
+    font_family: str,
+    fonts_dir: str,
+) -> list[Path]:
+    """清爽课表 / 节日海报：单列纵向课程列表，背景图与深色模式继续生效。"""
+    theme_name = theme if theme in ("fresh", "festival") else "fresh"
+    if not available(font_path, font_family, fonts_dir):
+        return []
+    body_regular, body_bold, title_bold = _theme_font_pairs(
+        theme_name, font_path, font_family, fonts_dir
+    )
+    style = _theme_style(theme_name, dark)
+    out = Path(out_dir)
+    day_dir = out / time.strftime("%Y%m%d")
+    day_dir.mkdir(parents=True, exist_ok=True)
+    _prune_day_dirs(out, day_dir.name, keep=3)
+
+    entries: list[dict] = []
+    for row in rows:
+        raw_time = str(row.get("time") or "").strip()
+        start, end = raw_time, ""
+        if "-" in raw_time:
+            left, right = raw_time.split("-", 1)
+            start, end = left.strip(), right.strip()
+        extras = [str(row.get("place") or "").strip(), str(row.get("marks") or "").strip()]
+        entries.append(
+            {
+                "name": str(row.get("name") or "").strip(),
+                "start": start,
+                "end": end,
+                "sub": " · ".join(part for part in extras if part),
+                "highlight": str(row.get("highlight") or "").strip(),
+            }
+        )
+    notes = [line.strip() for line in next_note.splitlines() if line.strip()]
+    margin = 44
+    fresh = theme_name == "fresh"
+    row_h = 104 if fresh else 96
+    gap = 10 if fresh else 0
+    rows_start = 212
+    rows_h = (
+        len(entries) * row_h + max(len(entries) - 1, 0) * gap
+        if entries
+        else 110
+    )
+    notes_top = rows_start + rows_h + (24 if entries else 16)
+    notes_h = (26 + 30 * len(notes) + 16) if notes else 0
+    footer_h = 68
+    height = notes_top + notes_h + footer_h
+    image, overlay, draw = _new_page(
+        width,
+        height,
+        background,
+        background_dim,
+        dark,
+        scrim,
+        bg_color=style["page"],
+        veil_color=_hex_rgb(style["page"]),
+    )
+
+    draw.rectangle((0, 0, _s(width), _s(8)), fill=style["top_bar"])
+    head_color = _contrast_text(
+        image, (0, 0, _s(width), _s(150)), style["title"], style["title_on_dark"]
+    )
+    sub_color = style["subtitle"] if head_color == style["title"] else style["subtitle_on_dark"]
+    brand_color = style["brand"] if head_color == style["title"] else style["brand_dark_bg"]
+
+    brand_text = "课表 LITE" if fresh else "课表 LITE / 节日主题"
+    brand_font = _font(body_bold, _s(15))
+    draw.text(
+        (_s(margin), _s(30)),
+        _strip_unrenderable(brand_font, brand_text),
+        font=brand_font,
+        fill=brand_color,
+    )
+    title_size = 46 if fresh else 56
+    title_font = _font(title_bold, _s(title_size))
+    title_text = _ellipsize(draw, str(title or ""), title_font, _s(width - margin * 2 - 130))
+    draw.text((_s(margin), _s(62)), title_text, font=title_font, fill=head_color)
+
+    match = re.search(r"\d{4}[/-]\d{1,2}[/-]\d{1,2}", subtitle)
+    if match:
+        parts = re.split(r"[/-]", match.group(0))
+        date_text = (
+            f"{int(parts[1])} / {int(parts[2])}"
+            if fresh
+            else f"{int(parts[1])}·{int(parts[2])}"
+        )
+        date_font = _font(title_bold, _s(28 if fresh else 38))
+        draw.text(
+            (_s(width - margin) - date_font.getlength(date_text), _s(58 if fresh else 64)),
+            date_text,
+            font=date_font,
+            fill=brand_color,
+        )
+    if subtitle:
+        sub_font = _font(body_regular, _s(18))
+        sub_text = _ellipsize(draw, str(subtitle), sub_font, _s(width - margin * 2))
+        draw.text((_s(margin), _s(128)), sub_text, font=sub_font, fill=sub_color)
+
+    if entries:
+        summary_font = _font(body_bold, _s(18))
+        draw.text(
+            (_s(margin), _s(172)),
+            f"{len(entries)} 门课程",
+            font=summary_font,
+            fill=head_color,
+        )
+        last_end = next((entry["end"] for entry in reversed(entries) if entry["end"]), "")
+        if last_end:
+            right_font = _font(body_regular, _s(17))
+            right_text = f"最后 {last_end} 下课"
+            draw.text(
+                (_s(width - margin) - right_font.getlength(right_text), _s(172)),
+                right_text,
+                font=right_font,
+                fill=sub_color,
+            )
+        if fresh:
+            draw.line(
+                (_s(margin), _s(rows_start - 14), _s(width - margin), _s(rows_start - 14)),
+                fill=style["divider"],
+                width=_s(1),
+            )
+        else:
+            draw.line(
+                (_s(margin), _s(rows_start - 12), _s(width - margin), _s(rows_start - 12)),
+                fill=style["accent"],
+                width=_s(2),
+            )
+    else:
+        empty_font = _font(body_regular, _s(20))
+        draw.text(
+            (_s(width / 2), _s(rows_start + rows_h / 2)),
+            _ellipsize(draw, empty_text, empty_font, _s(width - margin * 2)),
+            font=empty_font,
+            fill=style["empty"],
+            anchor="mm",
+        )
+
+    for index, entry in enumerate(entries):
+        y = rows_start + index * (row_h + gap)
+        if fresh:
+            draw.rounded_rectangle(
+                (_s(margin), _s(y), _s(width - margin), _s(y + row_h)),
+                radius=_s(16),
+                fill=style["row_fill"],
+                outline=style["row_outline"],
+                width=_s(1),
+            )
+        else:
+            draw.rounded_rectangle(
+                (_s(margin), _s(y), _s(width - margin), _s(y + row_h)),
+                radius=_s(4),
+                fill=style["row_fill"],
+            )
+            draw.line(
+                (_s(margin), _s(y + row_h), _s(width - margin), _s(y + row_h)),
+                fill=style["divider"],
+                width=_s(1),
+            )
+
+        time_x = margin + 22 if fresh else margin + 10
+        if fresh:
+            start_font = _font(body_bold, _s(27))
+            end_font = _font(body_regular, _s(18))
+            draw.text(
+                (_s(time_x), _s(y + 20)),
+                _strip_unrenderable(start_font, entry["start"]),
+                font=start_font,
+                fill=style["time"],
+            )
+            if entry["end"]:
+                draw.text(
+                    (_s(time_x), _s(y + 60)),
+                    _strip_unrenderable(end_font, entry["end"]),
+                    font=end_font,
+                    fill=style["sub"],
+                )
+        else:
+            time_text = f"{entry['start']}—{entry['end']}" if entry["end"] else entry["start"]
+            time_font = _font(body_regular, _s(23))
+            _draw_text_block(
+                draw,
+                _s(time_x),
+                _s(y) + _s(row_h) / 2,
+                [(time_text, time_font, style["time"], _s(160))],
+                gap=0,
+            )
+
+        badge = ""
+        if entry["highlight"] == "now":
+            badge = "进行中"
+        elif entry["highlight"] == "next":
+            badge = "下一节"
+        elif index == 0 and entry["start"] and entry["start"] <= "08:00":
+            badge = "早八"
+        badge_w = 0
+        if badge:
+            badge_font = _font(body_bold, _s(15))
+            pill_w = badge_font.getlength(badge) / SCALE + 24
+            badge_w = pill_w + 14
+            badge_x = width - margin - 18 - pill_w
+            badge_y = y + (22 if fresh else (row_h - 28) / 2)
+            draw.rounded_rectangle(
+                (_s(badge_x), _s(badge_y), _s(badge_x + pill_w), _s(badge_y + 28)),
+                radius=_s(14),
+                fill=style["band_fill"],
+            )
+            draw.text(
+                (_s(badge_x + 12), _s(badge_y + 14)),
+                badge,
+                font=badge_font,
+                fill=style["band_text"],
+                anchor="lm",
+            )
+
+        name_x = margin + 176 if fresh else margin + 218
+        name_font = _font(title_bold, _s(27 if fresh else 31))
+        name_w = width - name_x - margin - 16 - badge_w
+        name_text = _ellipsize(draw, entry["name"], name_font, _s(name_w))
+        draw.text((_s(name_x), _s(y + 18)), name_text, font=name_font, fill=style["name"])
+        if entry["sub"]:
+            item_font = _font(body_regular, _s(15))
+            item_text = _ellipsize(
+                draw, entry["sub"], item_font, _s(width - name_x - margin - 16)
+            )
+            draw.text((_s(name_x), _s(y + (58 if fresh else 56))), item_text, font=item_font, fill=style["sub"])
+
+    if notes:
+        y = notes_top
+        if fresh:
+            draw.rounded_rectangle(
+                (_s(margin), _s(y), _s(width - margin), _s(y + notes_h)),
+                radius=_s(16),
+                fill=style["band_fill"],
+            )
+            text_y = y + 18
+        else:
+            draw.line(
+                (_s(margin), _s(y), _s(width - margin), _s(y)),
+                fill=style["accent"],
+                width=_s(2),
+            )
+            draw.line(
+                (_s(margin), _s(y + notes_h), _s(width - margin), _s(y + notes_h)),
+                fill=style["accent"],
+                width=_s(2),
+            )
+            text_y = y + 14
+        for note_index, note in enumerate(notes):
+            note_font = _font(body_bold if note_index == 0 else body_regular, _s(20 if note_index == 0 else 17))
+            shown = _ellipsize(draw, note, note_font, _s(width - margin * 2 - 36))
+            draw.text(
+                (_s(margin + (18 if fresh else 4)), _s(text_y + note_index * 30)),
+                shown,
+                font=note_font,
+                fill=style["band_text"] if note_index == 0 else style["name"],
+            )
+
+    draw.line(
+        (_s(margin), _s(height - 54), _s(width - margin), _s(height - 54)),
+        fill=style["divider"],
+        width=_s(1),
+    )
+    footer_color = _contrast_text(
+        image,
+        (0, _s(height - 64), _s(width), _s(height)),
+        style["footer"],
+        style["footer_on_dark"],
+    )
+    footer_font = _font(body_regular, _s(14))
+    draw.text(
+        (_s(margin), _s(height - 40)),
+        _ellipsize(draw, footer_note, footer_font, _s(width - margin * 2)),
+        font=footer_font,
+        fill=footer_color,
+    )
+    stamp = time.strftime("%Y%m%d%H%M%S") + f"{int(time.time() * 1000) % 1000:03d}"
+    path = _save_card(
+        image,
+        overlay,
+        day_dir / f"day-{stamp}-1.png",
+        width=width,
+        height=height,
+        background=bool(background),
+        quality=image_quality,
+    )
+    return [path]
 
 
 def render_day_card(
@@ -1127,14 +1718,39 @@ def render_day_card(
     dark: bool = False,
     image_quality: int = 85,
     scrim: int = 45,
+    theme: str = "classic",
+    font_family: str = "auto",
+    fonts_dir: str = "",
 ) -> list[Path]:
-    """渲染单日课表卡片（双列网格，直接展示全天课程）。
+    """渲染单日课表卡片。
 
+    默认 ``theme="classic"`` 保持旧双列网格；``fresh`` / ``festival`` 使用单列
+    纵向课程卡片，课程名与时间分层，背景图、深色模式和 JPEG 压缩同样生效。
     rows: [{"time": "08:00-09:40", "name": "高等数学", "place": "松1-303",
             "marks": "翘课", "mark_kind": "skip",
             "highlight": "now"|"next"|""}]
-    highlight = "now" 的课蓝框加「进行中」徽章，"next" 黄框加「下一节」徽章。
     """
+    theme_name = str(theme or "classic").strip().lower()
+    if theme_name in ("fresh", "festival"):
+        return _render_styled_day_card(
+            rows,
+            out_dir,
+            title=title,
+            subtitle=subtitle,
+            footer_note=footer_note,
+            next_note=next_note,
+            empty_text=empty_text,
+            width=width,
+            font_path=font_path,
+            background=background,
+            background_dim=background_dim,
+            dark=dark,
+            image_quality=image_quality,
+            scrim=scrim,
+            theme=theme_name,
+            font_family=font_family,
+            fonts_dir=fonts_dir,
+        )
     cells: list[dict] = []
     for row in rows:
         sub = str(row.get("time") or "")
@@ -1173,6 +1789,9 @@ def render_day_card(
         empty_text=empty_text,
         note_lines=note_lines,
         file_prefix="day",
+        theme="classic",
+        font_family=font_family,
+        fonts_dir=fonts_dir,
     )
 
 
@@ -1197,6 +1816,7 @@ def _draw_grid_cell(
     status_style: dict,
     regular: str,
     bold: str,
+    name_bold: str = "",
     name_size: int = 19,
     sub_size: int = 14,
 ) -> None:
@@ -1232,7 +1852,7 @@ def _draw_grid_cell(
         _s(text_x),
         center_y,
         [
-            (name, _font(bold, _s(name_size)), style["name"], _s(name_w)),
+            (name, _font(name_bold or bold, _s(name_size)), style["name"], _s(name_w)),
             (
                 sub,
                 _font(regular, _s(sub_size)),
@@ -1290,6 +1910,9 @@ def render_grid_card(
     file_prefix: str = "grid",
     name_size: int = 19,
     sub_size: int = 14,
+    theme: str = "classic",
+    font_family: str = "auto",
+    fonts_dir: str = "",
 ) -> list[Path]:
     """通用双列（或多列）网格卡片。
 
@@ -1297,15 +1920,15 @@ def render_grid_card(
             "badge": "进行中", "badge_kind": "now", "highlight": True}, ...]
     highlight: "now" 蓝框、「进行中」徽章；"next" 黄框、「下一节」徽章。
     """
-    if not available(font_path):
+    if not available(font_path, font_family, fonts_dir):
         return []
-    regular, bold = _font_pair(font_path)
+    regular, bold, title_bold = _theme_font_pairs(theme, font_path, font_family, fonts_dir)
     out = Path(out_dir)
     day_dir = out / time.strftime("%Y%m%d")
     day_dir.mkdir(parents=True, exist_ok=True)
     _prune_day_dirs(out, day_dir.name, keep=3)
 
-    style = CARD_STYLE[dark]
+    style = _theme_style(theme, dark)
     status_style = STATUS_STYLE_DARK if dark else STATUS_STYLE
     columns = max(1, min(int(columns or 2), 4))
     cell_h = max(int(cell_h or 62), 44)
@@ -1325,18 +1948,32 @@ def render_grid_card(
         grid_rows = max(math.ceil(len(chunk) / columns), 1)
         height = 150 + grid_rows * (cell_h + cell_gap) - cell_gap + note_h + footer_h
         image, overlay, draw = _new_page(
-            width, height, background, background_dim, dark, scrim
+            width,
+            height,
+            background,
+            background_dim,
+            dark,
+            scrim,
+            bg_color=style["page"],
+            veil_color=_hex_rgb(style["page"]),
         )
 
-        draw.rectangle((0, 0, _s(width), _s(8)), fill="#2563EB")
-        head_color = _contrast_text(image, (0, 0, _s(width), _s(150)))
+        draw.rectangle((0, 0, _s(width), _s(8)), fill=style["top_bar"])
+        head_color = _contrast_text(
+            image, (0, 0, _s(width), _s(150)), style["title"], style["title_on_dark"]
+        )
         sub_color = style["subtitle"] if head_color == style["title"] else style["subtitle_on_dark"]
         brand_color = style["brand"] if head_color == style["title"] else style["brand_dark_bg"]
-        draw.text((_s(48), _s(34)), "SCHEDULE LITE", font=_font(bold, _s(15)), fill=brand_color)
+        draw.text(
+            (_s(48), _s(34)),
+            "课表 LITE" if theme in ("fresh", "festival") else "SCHEDULE LITE",
+            font=_font(bold, _s(15)),
+            fill=brand_color,
+        )
         draw.text(
             (_s(48), _s(58)),
-            _strip_unrenderable(_font(bold, _s(36)), title),
-            font=_font(bold, _s(36)),
+            _strip_unrenderable(_font(title_bold, _s(36)), title),
+            font=_font(title_bold, _s(36)),
             fill=head_color,
         )
         if subtitle:
@@ -1379,6 +2016,7 @@ def render_grid_card(
                 status_style=status_style,
                 regular=regular,
                 bold=bold,
+                name_bold=bold,
                 name_size=name_size,
                 sub_size=sub_size,
             )
