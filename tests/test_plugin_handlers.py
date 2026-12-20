@@ -2528,11 +2528,14 @@ def test_web_api_import_archives_raw(plugin):
 
 
 def test_events_api_and_countdown(plugin):
+    from datetime import timedelta
+
     import astrbot.api.web as web
 
+    future = (plugin._now().date() + timedelta(days=30)).isoformat()
     web.request.body = {
         "items": [
-            {"name": "CET-6", "date": "2026-12-19"},
+            {"name": "CET-6", "date": future},
             {"name": "坏数据", "date": "不是日期"},
         ]
     }
@@ -2542,7 +2545,7 @@ def test_events_api_and_countdown(plugin):
 
     web.request.args = {}
     got = asyncio.run(plugin._api_events_get())
-    assert got["data"]["items"][0]["date"] == "2026-12-19"
+    assert got["data"]["items"][0]["date"] == future
 
     event = _Event("/课表 倒计时", group="g1")
     outs = asyncio.run(_collect(plugin._h_countdown(event)))
