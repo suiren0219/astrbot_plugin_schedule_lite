@@ -63,12 +63,38 @@ def _install_astrbot_stub() -> None:
     provider_mod = types.ModuleType("astrbot.api.provider")
 
     class ProviderRequest:
-        def __init__(self, prompt=None, system_prompt="", contexts=None):
+        def __init__(self, prompt=None, system_prompt="", contexts=None, extra_user_content_parts=None):
             self.prompt = prompt
             self.system_prompt = system_prompt
             self.contexts = list(contexts or [])
+            self.extra_user_content_parts = list(extra_user_content_parts or [])
 
     provider_mod.ProviderRequest = ProviderRequest
+
+    agents_mod = types.ModuleType("astrbot.api.agents")
+
+    class TextPart:
+        type = "text"
+
+        def __init__(self, text=""):
+            self.text = text
+            self._no_save = False
+
+        def mark_as_temp(self):
+            self._no_save = True
+            return self
+
+        def make_as_temp(self):
+            self._no_save = True
+            return self
+
+        def model_dump_for_context(self):
+            data = {"type": "text", "text": self.text}
+            if self._no_save:
+                data["_no_save"] = True
+            return data
+
+    agents_mod.TextPart = TextPart
 
     star_mod = types.ModuleType("astrbot.api.star")
 
@@ -163,6 +189,7 @@ def _install_astrbot_stub() -> None:
     api.provider = provider_mod
     api.star = star_mod
     api.web = web_mod
+    api.agents = agents_mod
     astrbot.api = api
     sys.modules.update(
         {
@@ -173,6 +200,7 @@ def _install_astrbot_stub() -> None:
             "astrbot.api.star": star_mod,
             "astrbot.api.message_components": components,
             "astrbot.api.web": web_mod,
+            "astrbot.api.agents": agents_mod,
         }
     )
 
