@@ -11,6 +11,14 @@ from .test_plugin_handlers import _Event, _collect, _generic_import_payload, plu
 from schedule_lite_core.knowledge import KNOWLEDGE_MARKER
 
 
+def _knowledge_text(request) -> str:
+    for part in request.extra_user_content_parts:
+        text = part.get("text", "") if isinstance(part, dict) else getattr(part, "text", "")
+        if KNOWLEDGE_MARKER in text:
+            return text
+    return ""
+
+
 @pytest.mark.parametrize("system_prompt", ["你是群聊助手，请简洁回答。", "  原有提示\n\n", "", None])
 def test_knowledge_preserves_request_and_injects_manual_once(plugin, system_prompt):
     from astrbot.api.provider import ProviderRequest
@@ -22,19 +30,20 @@ def test_knowledge_preserves_request_and_injects_manual_once(plugin, system_prom
     original_contexts = request.contexts
     event = _Event("它能直接对接学校教务吗？", group="g1")
     asyncio.run(plugin.on_llm_request(event, request))
-    first_prompt = request.system_prompt
     asyncio.run(plugin.on_llm_request(event, request))
 
-    assert request.system_prompt == first_prompt
-    assert first_prompt.count(KNOWLEDGE_MARKER) == 1
-    if system_prompt:
-        assert first_prompt.startswith(system_prompt + "\n\n")
-    assert plugin._help_markdown("all").strip() in first_prompt
-    assert "/课表 提醒 15" in first_prompt
-    assert "只对自己生效" in first_prompt
-    assert "不登录教务系统" in first_prompt
-    assert "不要声称已导入" in first_prompt
-    assert "不包含任何人的实际课表" in first_prompt
+    assert request.system_prompt == system_prompt
+    assert len(request.extra_user_content_parts) == 1
+    part = request.extra_user_content_parts[0]
+    assert getattr(part, "_no_save", False) is True
+    knowledge = _knowledge_text(request)
+    assert knowledge.count(KNOWLEDGE_MARKER) == 1
+    assert plugin._help_markdown("all").strip() in knowledge
+    assert "/课表 提醒 15" in knowledge
+    assert "只对自己生效" in knowledge
+    assert "不登录教务系统" in knowledge
+    assert "不要声称已导入" in knowledge
+    assert "不包含任何人的实际课表" in knowledge
     assert request.prompt == "它能直接对接学校教务吗？"
     assert request.contexts is original_contexts
     assert request.contexts == contexts
@@ -56,7 +65,8 @@ def test_knowledge_caches_manual_until_plugin_reload(plugin, monkeypatch):
     for _ in range(2):
         request = ProviderRequest(prompt="课表怎么导入？")
         asyncio.run(plugin.on_llm_request(_Event(), request))
-        assert "/课表 提醒 15" in request.system_prompt
+        assert "/课表 提醒 15" in _knowledge_text(request)
+        assert request.system_prompt == ""
     assert calls == ["all"]
 
 
@@ -75,6 +85,7 @@ def test_missing_manual_leaves_llm_request_usable(plugin, monkeypatch, failure):
         request = ProviderRequest(prompt="课表怎么导入？", system_prompt="原有提示")
         asyncio.run(plugin.on_llm_request(_Event(), request))
         assert request.system_prompt == "原有提示"
+        assert request.extra_user_content_parts == []
     assert calls == ["all"]
 
 
@@ -94,7 +105,8 @@ def test_knowledge_obeys_switch_and_session_scope(plugin, config, group, expecte
     plugin.config.update(config)
     request = ProviderRequest(prompt="课表怎么导入？", system_prompt="原有提示")
     asyncio.run(plugin.on_llm_request(_Event(group=group), request))
-    assert (KNOWLEDGE_MARKER in request.system_prompt) is expected
+    assert (KNOWLEDGE_MARKER in _knowledge_text(request)) is expected
+    assert request.system_prompt == "原有提示"
     assert (plugin._llm_knowledge_prompt is not None) is expected
 
 
@@ -316,14 +328,36 @@ def test_injection_trigger_boundaries(plugin, text, contexts, expected):
     request = ProviderRequest(prompt=text, contexts=contexts, system_prompt="原有提示")
     event = _Event(text, group="g1")
     asyncio.run(plugin.on_llm_request(event, request))
-    assert (KNOWLEDGE_MARKER in request.system_prompt) is expected
+    assert (KNOWLEDGE_MARKER in _knowledge_text(request)) is expected
+    assert request.system_prompt == "原有提示"
     if not expected:
-        assert request.system_prompt == "原有提示"
+        assert request.extra_user_content_parts == []
         assert plugin._llm_knowledge_prompt is None
     assert request.prompt == text
     assert request.contexts == contexts
     assert plugin._store is None
     assert not event.stopped
+
+
+def test_knowledge_part_supports_make_as_temp_alias(plugin, monkeypatch):
+    import main as plugin_main
+    from astrbot.api.provider import ProviderRequest
+
+    class MakeAsTempPart:
+        def __init__(self, text):
+            self.text = text
+            self._no_save = False
+
+        def make_as_temp(self):
+            self._no_save = True
+            return self
+
+    monkeypatch.setattr(plugin_main, "TextPart", MakeAsTempPart)
+    request = ProviderRequest(prompt="课表怎么导入？")
+    asyncio.run(plugin.on_llm_request(_Event(), request))
+    assert len(request.extra_user_content_parts) == 1
+    assert request.extra_user_content_parts[0]._no_save is True
+    assert request.system_prompt == ""
 
 
 def test_disabling_knowledge_keeps_original_command_path(plugin):

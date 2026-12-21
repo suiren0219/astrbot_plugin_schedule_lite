@@ -43,6 +43,14 @@ from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star, StarTools, register
 
+try:  # AstrBot v4.30.0+ 公共 API
+    from astrbot.api.agents import TextPart
+except ImportError:
+    try:
+        from astrbot.core.agent.message import TextPart
+    except ImportError:  # pragma: no cover - 极旧版本缺少额外内容块类型
+        TextPart = None
+
 PLUGIN_NAME = "astrbot_plugin_schedule_lite"
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -1152,18 +1160,47 @@ class ScheduleLitePlugin(Star):
                 logger.warning(f"[{PLUGIN_NAME}] 内置知识库读取失败，跳过知识注入: {exc}")
         return self._llm_knowledge_prompt
 
+    @staticmethod
+    def _temporary_text_part(text: str):
+        if TextPart is None:
+            return None
+        part = TextPart(text=text)
+        for marker_name in ("mark_as_temp", "make_as_temp"):
+            marker = getattr(part, marker_name, None)
+            if callable(marker):
+                marker()
+                break
+        return part
+
+    @staticmethod
+    def _has_knowledge_part(parts) -> bool:
+        for part in parts:
+            text = part.get("text", "") if isinstance(part, dict) else getattr(part, "text", "")
+            if isinstance(text, str) and KNOWLEDGE_MARKER in text:
+                return True
+        return False
+
     @filter.on_llm_request()
     async def on_llm_request(self, event: AstrMessageEvent, request: ProviderRequest) -> None:
         if not self._cfg("llm_knowledge_enabled", True) or not self._session_allowed(event):
             return
         if not should_inject_knowledge(event.message_str or request.prompt or "", request.contexts):
             return
-        system_prompt = request.system_prompt or ""
-        if KNOWLEDGE_MARKER in system_prompt:
+        parts = getattr(request, "extra_user_content_parts", None)
+        if parts is None:
+            parts = []
+            try:
+                request.extra_user_content_parts = parts
+            except (AttributeError, TypeError):
+                return
+        if self._has_knowledge_part(parts):
             return
         knowledge = self._knowledge_prompt()
-        if knowledge:
-            request.system_prompt = f"{system_prompt}\n\n{knowledge}" if system_prompt else knowledge
+        if not knowledge:
+            return
+        part = self._temporary_text_part(knowledge)
+        if part is not None:
+            parts.append(part)
 
     def _llm_help_question(self, event) -> bool:
         return bool(
