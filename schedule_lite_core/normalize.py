@@ -420,8 +420,13 @@ def default_sections() -> list[Section]:
 # ---------------------------------------------------------------- 日期 / 学期
 
 
-def parse_date(value: Any) -> date | None:
-    """解析日期/时间戳，兼容 2026-09-01、2026/9/1、20260901、2026年9月1日、毫秒时间戳。"""
+def parse_date(value: Any, *, today: date | None = None) -> date | None:
+    """解析日期/时间戳，兼容 2026-09-01、2026/9/1、20260901、2026年9月1日、毫秒时间戳。
+
+    「12/30」这类不带年份的写法以 ``today`` 为基准就近推断：跨年区间
+    （如 12/30-1/1）的右端点会落到明年，而不是今年 1 月已过去的那天。
+    导入数据里的开学日期仍按自然年解析，调用方不传 ``today`` 即可。
+    """
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, datetime):
@@ -442,7 +447,7 @@ def parse_date(value: Any) -> date | None:
         return None
     if text.isdigit() and len(text) >= 10:
         # 字符串形式的 Unix 时间戳
-        return parse_date(int(text))
+        return parse_date(int(text), today=today)
     text = text.replace("：", ":")
     m = re.match(r"^(\d{4})\s*[-/年.]\s*(\d{1,2})\s*[-/月.]\s*(\d{1,2})", text)
     if m:
@@ -452,10 +457,17 @@ def parse_date(value: Any) -> date | None:
             return None
     m = re.match(r"^(\d{1,2})\s*[-/月.]\s*(\d{1,2})\s*日?", text)
     if m:
+        year = (today or date.today()).year
         try:
-            return date(date.today().year, int(m.group(1)), int(m.group(2)))
+            parsed = date(year, int(m.group(1)), int(m.group(2)))
         except ValueError:
             return None
+        if today is not None and (parsed - today).days < -180:
+            try:
+                parsed = parsed.replace(year=year + 1)
+            except ValueError:
+                pass
+        return parsed
     m = re.fullmatch(r"(\d{4})(\d{2})(\d{2})", text)
     if m:
         try:

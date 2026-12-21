@@ -180,6 +180,7 @@ def test_parse_query_date():
     assert parse_query_date("周三", today).isoformat() == "2026-10-28"
     assert parse_query_date("下周三", today).isoformat() == "2026-11-04"
     assert parse_query_date("2026/9/1", today).isoformat() == "2026-09-01"
+    assert parse_query_date("1/1", datetime(2026, 12, 22).date()).isoformat() == "2027-01-01"
     assert parse_query_date("看不懂", today) is None
 
 
