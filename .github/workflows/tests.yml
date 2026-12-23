@@ -43,9 +43,9 @@ jobs:
           FONT="/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
           if [ ! -f "$FONT" ]; then
             sudo timeout 120 apt-get update || true
-            # 61MB 的字体包在慢镜像下 90s 下载不完；加大超时并重试一次
-            sudo timeout 240 apt-get install -y --no-install-recommends fonts-noto-cjk \
-              || sudo timeout 240 apt-get install -y --no-install-recommends fonts-noto-cjk \
+            # 更新索引 120 秒，两次下载各 150 秒，给 8 分钟的步骤留出 1 分钟余量。
+            sudo timeout 150 apt-get install -y --no-install-recommends fonts-noto-cjk \
+              || sudo timeout 150 apt-get install -y --no-install-recommends fonts-noto-cjk \
               || echo "::warning::CJK 字体安装失败，图片渲染测试将跳过"
           fi
       - uses: actions/setup-python@v5

@@ -233,6 +233,8 @@ def test_plugin_passes_theme_and_font_to_renderers(holiday_query, monkeypatch):
         captured["grid"] = kwargs
         return []
 
+    # 只验证渲染参数，模拟渲染器时也要隔离系统字体探测。
+    monkeypatch.setattr(plugin_main.render_mod, "available", lambda *args, **kwargs: True)
     monkeypatch.setattr(plugin_main.render_mod, "render_day_card", fake_day)
     monkeypatch.setattr(plugin_main.render_mod, "render_everyone", fake_everyone)
     monkeypatch.setattr(plugin_main.render_mod, "render_grid_card", fake_grid)
@@ -255,6 +257,20 @@ def test_plugin_passes_theme_and_font_to_renderers(holiday_query, monkeypatch):
     plugin._render_grid_card("标题", "副标题", [], day=date(2027, 1, 1))
     assert captured["grid"]["theme"] == "festival"
     assert captured["grid"]["festival_key"] == "new_year"
+
+
+def test_missing_fonts_preserve_dismissal_text(holiday_query, monkeypatch):
+    plugin, _tt, event = holiday_query
+    now = plugin._now().replace(day=31, hour=17, minute=10)
+    monkeypatch.setattr(plugin, "_now", lambda: now)
+    monkeypatch.setattr(render, "_font_pair", lambda *args, **kwargs: ("", ""))
+    plugin.config.update(query_image=True, image_font="serif", query_holiday_greeting=True,
+                         query_holiday_image=True, query_holiday_reminder=True)
+
+    result = asyncio.run(_collect(plugin._h_query(event, "")))
+    assert not event.sent and len(result) == 1
+    assert "体育" in result[0] and "放假准备" in result[0]
+    assert result[0].count("元旦快乐") == 1
 
 
 def test_image_theme_settings_save_and_validate(image_plugin):
