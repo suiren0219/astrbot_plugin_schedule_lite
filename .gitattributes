@@ -9,5 +9,6 @@
 *.otf binary
 
 docs/promo/ export-ignore
+schedule_lite_core/festival_assets/*.png export-ignore
 tests/ export-ignore
 .github/ export-ignore
