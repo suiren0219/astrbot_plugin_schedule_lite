@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,54 @@ from .normalize import get_tz
 
 DEFAULT_API = "https://timor.tech/api/holiday/year/{year}"
 FALLBACK_API = "https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/{year}.json"
+
+
+# 卡片历表只决定插画和寄语，不向 HolidayCalendar 写入放假或补班数据。
+SOLAR_TERMS = {
+    "minor_cold": "小寒", "major_cold": "大寒", "start_of_spring": "立春", "rain_water": "雨水",
+    "awakening": "惊蛰", "spring_equinox": "春分", "qingming": "清明", "grain_rain": "谷雨",
+    "start_of_summer": "立夏", "grain_buds": "小满", "grain_in_ear": "芒种", "summer_solstice": "夏至",
+    "minor_heat": "小暑", "major_heat": "大暑", "start_of_autumn": "立秋", "end_of_heat": "处暑",
+    "white_dew": "白露", "autumn_equinox": "秋分", "cold_dew": "寒露", "frost_descent": "霜降",
+    "start_of_winter": "立冬", "minor_snow": "小雪", "major_snow": "大雪", "winter_solstice": "冬至",
+}
+FESTIVALS = {
+    "new_year": "元旦", "lunar_new_year": "春节", "lantern": "元宵", "labor_day": "劳动节",
+    "dragon_boat": "端午", "qixi": "七夕", "mid_autumn": "中秋", "national_day": "国庆",
+    "double_ninth": "重阳",
+}
+_FIXED_DATES = {"01-01": "new_year", "05-01": "labor_day", "10-01": "national_day"}
+
+
+@lru_cache(maxsize=1)
+def _season_dates() -> dict[str, dict[str, str]]:
+    """香港天文台 2000～2050 年公历与农历对照表（UTC+8，闰月不重复过节）。
+
+    https://www.hko.gov.hk/tc/gts/time/calendar/text/files/T2026c.txt
+    """
+    try:
+        data = json.loads(Path(__file__).with_name("season_dates.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def occasions_on(day: date) -> tuple[str, ...]:
+    """按公历节日、农历节日、节气排序；同日共用一张卡，首项决定插画。"""
+    md = day.isoformat()[5:]
+    fixed = _FIXED_DATES.get(md)
+    keys = [fixed] if fixed else []
+    dates = _season_dates().get(str(day.year))
+    if isinstance(dates, dict):
+        keys.extend(key for key, name in FESTIVALS.items() if dates.get(name) == md)
+        if day.month in (1, 2) and dates.get("春节") == (day + timedelta(days=1)).isoformat()[5:]:
+            keys.append("lunar_new_year")  # 除夕与春节共用插画，也可能与节气同日。
+        keys.extend(key for key, name in SOLAR_TERMS.items() if dates.get(name) == md)
+    return tuple(keys)
+
+
+def is_winter_solstice(day: date) -> bool:
+    return "winter_solstice" in occasions_on(day)
 
 
 @dataclass

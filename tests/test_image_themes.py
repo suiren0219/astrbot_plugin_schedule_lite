@@ -16,9 +16,11 @@ from .test_preholiday_query import holiday_query
 def test_auto_theme_switches_festival_around_holiday(holiday_query):
     plugin, _tt, _event = holiday_query
     assert plugin._image_theme(date(2026, 12, 29)) == "fresh"
-    assert plugin._image_theme(date(2026, 12, 30)) == "festival"
-    assert plugin._image_theme(date(2026, 12, 31)) == "festival"
+    # 节前的插画只在放学结算时提前出现，查看其他日期不提前祝福。
+    assert plugin._image_theme(date(2026, 12, 30)) == "fresh"
+    assert plugin._image_theme(date(2026, 12, 31)) == "fresh"
     assert plugin._image_theme(date(2027, 1, 1)) == "festival"
+    assert plugin._image_theme(date(2027, 1, 2)) == "festival"
     assert plugin._image_theme(date(2027, 1, 4)) == "fresh"
 
     plugin.config["image_theme"] = "fresh"
@@ -30,10 +32,12 @@ def test_auto_theme_switches_festival_around_holiday(holiday_query):
 
     plugin.config["image_theme"] = "auto"
     plugin.config["holiday_enabled"] = False
-    assert plugin._image_theme(date(2027, 1, 1)) == "fresh"
+    assert plugin._image_style(date(2027, 1, 1))["festival_key"] == "new_year"
+    assert plugin._image_theme(date(2027, 1, 2)) == "fresh"
     plugin._holidays.clear()
     plugin.config["holiday_enabled"] = True
-    assert plugin._image_theme(date(2027, 1, 1)) == "fresh"
+    assert plugin._image_style(date(2027, 1, 1))["festival_key"] == "new_year"
+    assert plugin._image_theme(date(2027, 1, 2)) == "fresh"
 
 
 def test_image_font_config_validation_and_defaults(image_plugin):
@@ -46,7 +50,11 @@ def test_image_font_config_validation_and_defaults(image_plugin):
 
 def test_festival_art_selection_and_local_assets():
     expected = {
+        "冬至": "winter_solstice",
         "新岁序开": "new_year",
+        "新年快乐": "new_year",
+        "农历新年": "lunar_new_year",
+        "国庆团圆": "national_day",
         "新春纳福": "lunar_new_year",
         "雨润清明": "qingming",
         "五一好时光": "labor_day",
@@ -56,12 +64,10 @@ def test_festival_art_selection_and_local_assets():
     }
     for title, key in expected.items():
         assert render._festival_art_key(title, "", "") == key
-        files, alpha = render.FESTIVAL_ART[key]
-        assert 0 < alpha < 1
-        for filename in files:
-            path = render.FESTIVAL_ART_DIR / filename
-            assert path.is_file(), f"缺少节日素材：{path}"
+        assert (render.FESTIVAL_ART_DIR / render.FESTIVAL_ART[key]).is_file()
     assert render._festival_art_key("普通标题", "", "") == ""
+    assert len(set(render.FESTIVAL_ART.values())) == 33
+    assert render.FESTIVAL_ART.keys() == render.FESTIVAL_PALETTES.keys()
     licenses = render.FESTIVAL_ART_DIR / "licenses"
     for name in ("jubilee-MIT.txt", "game-icons-CC-BY-3.0.txt", "shuqikhor-MIT.txt", "fluentui-MIT.txt"):
         assert (licenses / name).exists(), f"缺少许可文件：{name}"
@@ -69,21 +75,22 @@ def test_festival_art_selection_and_local_assets():
     assert "Icons made by Caro Asercion" in sources
 
 
-def test_festival_art_does_not_cover_courses(tmp_path):
-    from PIL import Image
+@pytest.mark.parametrize("key", sorted(render.FESTIVAL_ART))
+def test_festival_art_does_not_cover_courses(tmp_path, monkeypatch, key):
+    from PIL import Image, ImageChops
 
     if not render.available():
         pytest.skip("本机没有可用的中文字体")
-    paths = render.render_day_card(
-        _rows(), tmp_path / "art",
-        title="端午安康", subtitle="2026/12/31 周四",
-        theme="festival", width=900,
-    )
-    with Image.open(paths[0]) as image:
-        # 课程区位于画面中部，素材只在页脚两侧；取中部像素确认未被素材底色覆盖。
-        mid = image.convert("RGB").crop((100, 260, 700, 520))
-        colors = mid.getcolors(maxcolors=1_000_000) or []
-        assert len(colors) > 8
+    options = dict(theme="festival", festival_key=key, width=720, next_note="明日第一节课：08:00")
+    with_art = render.render_day_card(_rows(), tmp_path / "art", **options)[0]
+    monkeypatch.setattr(render, "FESTIVAL_ART_DIR", tmp_path / "missing")
+    no_art = render.render_day_card(_rows(), tmp_path / "plain", **options)[0]
+    with Image.open(with_art) as image, Image.open(no_art) as plain:
+        # 素材损坏或缺失时保留同一份课表，只允许页眉内的像素不同（含缩放边缘）。
+        assert image.size == plain.size
+        diff = ImageChops.difference(image, plain).getbbox()
+        assert diff and diff[2] > image.width // 2
+        assert diff[3] <= round(image.width / 3.6) + 3
 
 
 def test_theme_font_family_mapping():
@@ -235,14 +242,19 @@ def test_plugin_passes_theme_and_font_to_renderers(holiday_query, monkeypatch):
 
     tt.courses.append(Course(name="普通课", day=2, weeks=[18], start="10:00", end="11:40"))
     plugin._render_day_card(tt, date(2026, 12, 30))
-    assert captured["day"]["theme"] == "festival"
+    assert captured["day"]["theme"] == "fresh"
     assert captured["day"]["font_family"] == "serif"
+    plugin._render_day_card(tt, date(2026, 12, 31), dismissal_key="new_year")
+    assert captured["day"]["theme"] == "festival"
+    assert captured["day"]["festival_key"] == "new_year"
+    assert captured["day"]["festival_caption"] == "节前"
     plugin._render_day_card(tt, date(2026, 12, 29))
     assert captured["day"]["theme"] == "fresh"
     plugin._render_everyone([], title="群友", subtitle="")
-    assert captured["everyone"]["theme"] == "festival"
-    plugin._render_grid_card("标题", "副标题", [])
+    assert captured["everyone"]["theme"] == "fresh"
+    plugin._render_grid_card("标题", "副标题", [], day=date(2027, 1, 1))
     assert captured["grid"]["theme"] == "festival"
+    assert captured["grid"]["festival_key"] == "new_year"
 
 
 def test_image_theme_settings_save_and_validate(image_plugin):
