@@ -46,6 +46,9 @@ def collect_files(root: Path) -> list[Path]:
                 continue
             if path.suffix == ".pyc":
                 continue
+            # 与 .gitattributes 保持一致：旧版 PNG 仅留在仓库，保留来源与许可。
+            if path.match("schedule_lite_core/festival_assets/*.png"):
+                continue
             files.append(path)
     return files
 

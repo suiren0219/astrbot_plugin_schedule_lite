@@ -57,11 +57,14 @@ PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 # 定时节目超过设定时间多久仍允许补发（分钟）。机器人晚启动或短暂离线时
 # 当天还能补上，超过窗口就不再补，避免深夜才冒出「早八提醒」。
 _BROADCAST_WINDOW_MIN = 180
+# 只跨过一周内的连续空课日，避免寒暑假前提前数周送祝福。
+_DISMISSAL_LOOKAHEAD_DAYS = 7
 
 # 允许以包或单文件方式加载
 try:
     from .schedule_lite_core import render as render_mod
-    from .schedule_lite_core.holiday import HolidayCalendar, fetch_calendar
+    from .schedule_lite_core.festival_messages import DISMISSAL_GREETINGS
+    from .schedule_lite_core.holiday import FESTIVALS, HolidayCalendar, fetch_calendar, occasions_on
     from .schedule_lite_core.importers import detect
     from .schedule_lite_core.importers.base import ImportFailure
     from .schedule_lite_core.importers.generic import dumps_export
@@ -108,7 +111,8 @@ except ImportError:  # pragma: no cover - AstrBot 以脚本方式加载时
     if PLUGIN_DIR not in sys.path:
         sys.path.insert(0, PLUGIN_DIR)
     from schedule_lite_core import render as render_mod
-    from schedule_lite_core.holiday import HolidayCalendar, fetch_calendar
+    from schedule_lite_core.festival_messages import DISMISSAL_GREETINGS
+    from schedule_lite_core.holiday import FESTIVALS, HolidayCalendar, fetch_calendar, occasions_on
     from schedule_lite_core.importers import detect
     from schedule_lite_core.importers.base import ImportFailure
     from schedule_lite_core.importers.generic import dumps_export
@@ -278,7 +282,7 @@ RANK_MODES = {
     "schedule_lite",
     "suiren0219",
     "课表 Lite：多来源导入、群友状态、请假调课、节假日与 WebUI 控制台",
-    "v26.12.22",
+    "v26.12.23",
 )
 class ScheduleLitePlugin(Star):
     """课表 Lite：多来源导入课表、群友在上什么课、时长榜、上课提醒。
@@ -466,23 +470,36 @@ class ScheduleLitePlugin(Star):
         value = str(self._cfg("image_font", "auto") or "auto").strip().lower()
         return value if value in ("auto", "sans", "serif", "wenkai") else "auto"
 
-    def _is_festival_date(self, day: date) -> bool:
-        """法定假日当天及开始前 1～2 天使用节日主题，仅读取本地缓存。"""
-        if not self._cfg("holiday_enabled", True):
-            return False
-        for offset in range(0, 3):
-            target = day + timedelta(days=offset)
-            calendar = self._calendar_for(target)
-            if calendar is not None and calendar.is_off(target):
-                return True
-        return False
+    def _image_style(self, day: date | None = None, *, dismissal_key: str = "") -> dict[str, str]:
+        """按所查日期选图；个人放学结算和假期前夜的累计榜可提前用节日插画。"""
+        theme = str(self._cfg("image_theme", "auto") or "auto").strip().lower()
+        key = caption = ""
+        if theme not in ("fresh", "classic"):
+            day = day or self._now().date()
+            keys = occasions_on(day)
+            tags = []
+            if dismissal_key and dismissal_key not in keys:
+                key = dismissal_key
+                tags.append("节前")
+            elif keys:
+                key = keys[0]
+            elif self._cfg("holiday_enabled", True):
+                calendar = self._calendar_for(day)
+                if calendar is not None and calendar.is_off(day):
+                    key = render_mod.festival_key_for_label(calendar.label(day)) or "holiday"
+            tags.extend(render_mod.FESTIVAL_NAMES[k] for k in keys if k != key)
+            caption = " · ".join(tags)
+            theme = "festival" if key or theme == "festival" else "fresh"
+        return {
+            "theme": theme,
+            "festival_key": key,
+            "festival_caption": caption,
+            "font_family": self._image_font(),
+            "fonts_dir": self._fonts_dir(),
+        }
 
     def _image_theme(self, day: date | None = None) -> str:
-        mode = str(self._cfg("image_theme", "auto") or "auto").strip().lower()
-        if mode in ("fresh", "festival", "classic"):
-            return mode
-        target = day or self._now().date()
-        return "festival" if self._is_festival_date(target) else "fresh"
+        return self._image_style(day)["theme"]
 
     def _image_width(self) -> int:
         try:
@@ -732,13 +749,26 @@ class ScheduleLitePlugin(Star):
         return values
 
     def _calendar_for(self, day: date) -> HolidayCalendar | None:
-        calendar = self._holidays.get(day.year)
-        if calendar is None:
-            calendar = self._load_holiday_cache(day.year)
-        if calendar and calendar.days:
-            calendar.makeup_weekdays = self._makeup_map()
-            return calendar
+        makeup = self._makeup_map()
+        if self._cfg("holiday_enabled", True):
+            calendar = self._holidays.get(day.year)
+            if calendar is None:
+                calendar = self._load_holiday_cache(day.year)
+            if calendar and calendar.days:
+                calendar.makeup_weekdays = makeup
+                return calendar
+        # 手动校历独立于假期缓存，不能据此把某天标成法定放假或补班。
+        if makeup:
+            return HolidayCalendar(day.year, makeup_weekdays=makeup)
         return None
+
+    def _calendar_days(self, start: date, end: date):
+        """逐日提供对应年份的日历；即使没有缓存，每年也只尝试读取一次。"""
+        for offset in range((end - start).days + 1):
+            day = start + timedelta(days=offset)
+            if not offset or (day.month, day.day) == (1, 1):
+                calendar = self._calendar_for(day)
+            yield day, calendar
 
     async def _refresh_holidays(self, year: int, *, force: bool = False) -> None:
         if self._http is None:
@@ -1472,24 +1502,32 @@ class ScheduleLitePlugin(Star):
 
         now_min = now.hour * 60 + now.minute if target_date == today else None
         hint = ""
-        if not label and target_date == today:
-            current_min = now.hour * 60 + now.minute
-            if self._today_classes_done(tt, today, current_min):
+        dismissal_key = ""
+        holiday_notes = []
+        if not label and now_min is not None:
+            items = day_entries(tt, today, self._calendar_for(today))
+            last_end = max((minutes_of(item.end) or 0 for item in items), default=0)
+            if now_min >= last_end:
                 hint = self._tomorrow_hint(tt, today)
                 # 顺便提一嘴重要日期倒数（四六级等），最多两条
                 event_lines = self._upcoming_event_lines(today, within_days=60)
                 if event_lines:
                     hint = "\n".join([hint, *event_lines[:2]])
-        holiday_notes = []
+            dismissal_key = self._dismissal_key(tt, today, now_min, items)
+            if dismissal_key and self._cfg("query_holiday_greeting", False):
+                holiday_notes.append(DISMISSAL_GREETINGS.get(dismissal_key, "假期将至，愿你一路平安，好好休息。"))
+                if now_min < last_end and not self._cfg("query_holiday_reminder", False):
+                    hint = self._tomorrow_hint(tt, today, holiday_only=True)
         if not label and 0 <= (target_date - today).days <= 2:
-            holiday_notes = self._preholiday_notes(tt, today)
+            holiday_notes.extend(self._preholiday_notes(tt, today))
         holiday_text = "\n".join(holiday_notes)
         image_note = hint
         if holiday_text and self._cfg("query_holiday_image", False):
-            image_note = "\n".join(part for part in (hint, holiday_text) if part)
+            image_note = "\n".join(part for part in (holiday_text, hint) if part)
         # 优先发图片卡片（长课表容易刷屏），关掉开关或生成失败时退回文字
         paths = self._render_day_card(
-            tt, target_date, label=label, now_min=now_min, next_note=image_note
+            tt, target_date, label=label, now_min=now_min, next_note=image_note,
+            today=today, dismissal_key=dismissal_key,
         )
         if paths and await self._send_image_pages(event, paths, title="课表"):
             if holiday_text and not self._cfg("query_holiday_image", False):
@@ -2568,30 +2606,89 @@ class ScheduleLitePlugin(Star):
                 dark=self._image_dark(),
                 scrim=self._image_scrim(),
                 image_quality=self._image_quality(),
-                theme=self._image_theme(),
-                font_family=self._image_font(),
-                fonts_dir=self._fonts_dir(),
+                **self._image_style(),
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[{PLUGIN_NAME}] 课表图片生成失败: {e}")
             return []
 
-    def _today_classes_done(self, tt: Timetable, today: date, now_min: int) -> bool:
-        """今天是否已经没有课：当天没课，或最后一节已经上完。"""
-        items = day_entries(tt, today, self._calendar_for(today))
-        if not items:
-            return True
-        last_end = max((minutes_of(item.end) or 0) for item in items)
-        return now_min >= last_end
+    def _break_on(self, day: date) -> str:
+        """只有放假记录才能用来预告停课，节日名称和补班记录都不算。"""
+        calendar = self._calendar_for(day)
+        if calendar is None or not calendar.is_off(day):
+            return ""
+        return " ".join(calendar.label(day).split())[:24] or "假期"
 
-    def _tomorrow_hint(self, tt: Timetable, today: date) -> str:
-        """今天的课上完后，直接预告明天的第一节课（早八）。"""
+    def _upcoming_break(self, today: date) -> tuple[date, str] | None:
+        """只认本地缓存中的假期起点；下一年使用下一年的缓存。"""
+        if self._break_on(today):
+            return None
+        for offset in (1, 2):
+            if offset > (date.max - today).days:
+                break
+            start = today + timedelta(days=offset)
+            name = self._break_on(start)
+            if name:
+                return start, name
+        return None
+
+    @staticmethod
+    def _last_lesson(tt: Timetable, day: date, items) -> tuple[int, int] | None:
+        """按实际结束时间而非开课顺序找最后一节；请假和已翘的课不结算。"""
+        if tt.leave_on(day):
+            return None
+        periods = []
+        for item in items:
+            if is_abandoned(tt, item.course, item.start, day):
+                continue
+            start, end = minutes_of(item.start), minutes_of(item.end)
+            if start is not None and end is not None and start < end:
+                periods.append((start, end))
+        return max(periods, key=lambda period: period[1], default=None)
+
+    @staticmethod
+    def _break_key(start: date, name: str) -> str:
+        return render_mod.festival_key_for_label(name) or next(iter(occasions_on(start)), "holiday")
+
+    def _dismissal_key(self, tt: Timetable, today: date, now_min: int, items) -> str:
+        """末课最后 30 分钟起，可跨过连续空课日；补课或节日当天有课则等那次放学。"""
+        last = self._last_lesson(tt, today, items)
+        if not last or now_min < max(last[0], last[1] - 30):
+            return ""
+        limit = min(_DISMISSAL_LOOKAHEAD_DAYS, (date.max - today).days)
+        days = list(self._calendar_days(today, today + timedelta(days=limit)))
+        occasions = [occasions_on(day) for day, _ in days]
+        current = next(iter(occasions[0]), "")
+        in_break = False
+        for index, (day, calendar) in enumerate(days):
+            off = calendar is not None and calendar.is_off(day)
+            starts_break = index > 0 and off and not in_break
+            in_break = off
+            key = next(iter(occasions[index]), "")
+            if key not in FESTIVALS and key != "qingming":
+                # 只用假期起点预告，不在连休后半段的补课日再送同一份祝福。
+                if not starts_break:
+                    continue
+                key = self._break_key(day, calendar.label(day))
+
+            # 连休可能早于节日，除夕和春节也共用一张图。查到正日为止，不能漏掉调入课。
+            target = max((i for i in range(index, len(days)) if key in occasions[i]), default=index)
+            for check_day, check_calendar in days[1:target + 1]:
+                if self._last_lesson(tt, check_day, day_entries(tt, check_day, check_calendar)):
+                    return current if current != key else ""
+            return key
+        return current
+
+    def _tomorrow_hint(self, tt: Timetable, today: date, *, holiday_only: bool = False) -> str:
+        """优先预告调课后的实际课程，不能让放假提示盖过临时补课。"""
         tomorrow = today + timedelta(days=1)
         calendar = self._calendar_for(tomorrow)
-        if calendar is not None and calendar.is_off(tomorrow):
+        items = day_entries(tt, tomorrow, calendar)
+        if not items and calendar is not None and calendar.is_off(tomorrow):
             name = calendar.label(tomorrow) or "法定假日"
             return f"明天放假（{name}），不用早起～"
-        items = day_entries(tt, tomorrow, calendar)
+        if holiday_only:
+            return ""
         if not items:
             return "明天没有课，可以睡到自然醒～"
         first = items[0]
@@ -2601,66 +2698,44 @@ class ScheduleLitePlugin(Star):
 
     def _preholiday_notes(self, tt: Timetable, today: date) -> list[str]:
         """假期开始前 1～2 天查询时，附带前一天的安排；只读取本地缓存。"""
-        reminder = bool(self._cfg("query_holiday_reminder", False))
-        greeting = bool(self._cfg("query_holiday_greeting", False))
-        if not (reminder or greeting) or not self._cfg("holiday_enabled", True):
+        if not self._cfg("query_holiday_reminder", False):
             return []
-        current = self._calendar_for(today)
-        if current is not None and current.is_off(today):
+        upcoming = self._upcoming_break(today)
+        if not upcoming:
             return []
-        for offset in (1, 2):
-            start = today + timedelta(days=offset)
-            calendar = self._calendar_for(start)
-            if calendar is None or not calendar.is_off(start):
-                continue
-            eve = start - timedelta(days=1)
-            eve_calendar = self._calendar_for(eve)
-            if eve_calendar is not None and eve_calendar.is_off(eve):
-                continue
-            name = " ".join(calendar.label(start).split())[:24] or "假期"
-            lines = []
-            if reminder:
-                lines.append(f"放假准备 · {name} {start:%m/%d} 起放假")
-                prefix = f"{eve:%m/%d} {weekday_cn(eve)}"
-                _week, state = week_state(tt, eve)
-                if state == "before":
-                    lines.append(f"{prefix} · 学期尚未开始")
-                elif state == "after":
-                    lines.append(f"{prefix} · 本学期课程已结束")
-                elif tt.holiday_on(eve):
-                    lines.append(f"{prefix} · 已设置个人放假，没有课")
-                else:
-                    items = day_entries(tt, eve, eve_calendar)
-                    if not items:
-                        lines.append(f"{prefix} · 没有课，可提前安排假期")
-                    else:
-                        last = max(items, key=lambda item: minutes_of(item.end) or 0)
-                        leave = " · 已请假" if tt.leave_on(eve) else ""
-                        lines.append(
-                            f"{prefix} · 共 {len(items)} 节，最后 {last.end} 下课{leave}"
-                        )
-                        for item in items[:2]:
-                            marks = []
-                            if item.moved:
-                                marks.append("调课")
-                            if is_abandoned(tt, item.course, item.start, eve):
-                                marks.append("翘课")
-                            suffix = f"（{'·'.join(marks)}）" if marks else ""
-                            course_name = " ".join(item.course.name.split())[:36]
-                            lines.append(f"{item.start}-{item.end} {course_name}{suffix}")
-                        if len(items) > 2:
-                            lines[-1] += f"；另有 {len(items) - 2} 节"
-            if greeting:
-                if "清明" in name:
-                    lines.append("清明将至，愿你平安顺遂，出行留意安全。")
-                elif "元旦" in name:
-                    lines.append("提前祝你元旦快乐，新的一年顺顺利利～")
-                elif "端午" in name:
-                    lines.append("提前祝你端午安康，假期好好休息～")
-                else:
-                    lines.append(f"{name}将至，愿你假期愉快，出行平安～")
-            return lines
-        return []
+        start, name = upcoming
+        eve = start - timedelta(days=1)
+        first_day = day_entries(tt, start, self._calendar_for(start))
+        if first_day:
+            lines = [f"放假准备 · {name} {start:%m/%d} 仍有调课，首节 {first_day[0].start}"]
+        else:
+            lines = [f"放假准备 · {name} {start:%m/%d} 起放假"]
+        prefix = f"{eve:%m/%d} {weekday_cn(eve)}"
+        _week, state = week_state(tt, eve)
+        if state == "before":
+            return lines + [f"{prefix} · 学期尚未开始"]
+        if state == "after":
+            return lines + [f"{prefix} · 本学期课程已结束"]
+        if tt.holiday_on(eve):
+            return lines + [f"{prefix} · 已设置个人放假，没有课"]
+        items = day_entries(tt, eve, self._calendar_for(eve))
+        if not items:
+            return lines + [f"{prefix} · 没有课，可提前安排假期"]
+        last = max(items, key=lambda item: minutes_of(item.end) or 0)
+        leave = " · 已请假" if tt.leave_on(eve) else ""
+        lines.append(f"{prefix} · 共 {len(items)} 节，最后 {last.end} 下课{leave}")
+        for item in items[:2]:
+            marks = []
+            if item.moved:
+                marks.append("调课")
+            if is_abandoned(tt, item.course, item.start, eve):
+                marks.append("翘课")
+            suffix = f"（{'·'.join(marks)}）" if marks else ""
+            course_name = " ".join(item.course.name.split())[:36]
+            lines.append(f"{item.start}-{item.end} {course_name}{suffix}")
+        if len(items) > 2:
+            lines[-1] += f"；另有 {len(items) - 2} 节"
+        return lines
 
     def _render_day_card(
         self,
@@ -2670,17 +2745,16 @@ class ScheduleLitePlugin(Star):
         label: str = "",
         now_min: int | None = None,
         next_note: str = "",
+        today: date | None = None,
+        dismissal_key: str = "",
     ):
-        """把单日课表渲染成图片：双列展示全天课程，高亮正在上的和下一节课。
-
-        查询“今天”时才按当前时间标记（进行中 / 下一节）；没课且没有提示时
-        返回空交给文字兜底。
-        """
+        """节日即使无课、无附加提示也出图；只有查今天才高亮当前课和下一节。"""
         if not self._image_enabled("query_image"):
             return []
         calendar = self._calendar_for(d)
         items = day_entries(tt, d, calendar)
-        if not items and not next_note:
+        style = self._image_style(d, dismissal_key=dismissal_key)
+        if not items and not next_note and style["theme"] != "festival":
             return []
         # 只在查今天时找当前课和下一节；day_entries 已按开始时间排序
         current_idx = next_idx = -1
@@ -2726,13 +2800,13 @@ class ScheduleLitePlugin(Star):
         subtitle = f"{d:%Y/%m/%d} {weekday_cn(d)}"
         if state == "during":
             subtitle += f" · 第 {week} 周"
-        if label:
+        if label and style["theme"] != "festival":
             subtitle = f"{label} · {subtitle}"
         footer = "发送 /课表 查看自己的课表"
         if tt.term_guessed:
             footer = "开学日期按导入当天推算，发 /课表 学期 2026-09-07 可修正"
         # 标题跟着查询日期走：/课表 明天 不能再写「今日课表」
-        day_delta = (d - self._now().date()).days
+        day_delta = (d - (today or self._now().date())).days
         if day_delta == 0:
             day_word = "今日"
         elif day_delta == 1:
@@ -2741,7 +2815,15 @@ class ScheduleLitePlugin(Star):
             day_word = "昨日"
         else:
             day_word = f"{d:%m/%d}"
-        card_title = f"{label} · {day_word}课表" if label else f"{day_word}课表"
+        card_title = f"{day_word}课表"
+        if dismissal_key and self._cfg("query_holiday_greeting", False):
+            card_title += " · 放学结算"
+        if label:
+            # 节日页眉只写日期，昵称靠后，截断时也能认出查询的是哪天。
+            if style["theme"] == "festival":
+                card_title = f"{card_title} · {label}"
+            else:
+                card_title = f"{label} · {card_title}"
         card_empty = "今天没有课～" if day_delta == 0 else f"{day_word}没有课～"
         if not items:
             if state == "before":
@@ -2769,9 +2851,7 @@ class ScheduleLitePlugin(Star):
                 dark=self._image_dark(),
                 scrim=self._image_scrim(),
                 image_quality=self._image_quality(),
-                theme=self._image_theme(d),
-                font_family=self._image_font(),
-                fonts_dir=self._fonts_dir(),
+                **style,
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[{PLUGIN_NAME}] 课表卡片生成失败: {e}")
@@ -2932,22 +3012,22 @@ class ScheduleLitePlugin(Star):
                 logger.debug(f"[{PLUGIN_NAME}] 预热 {tt.owner_id} 当天快照失败", exc_info=True)
 
     def _period_hours(self, tt: Timetable, mode: str, today: date) -> float:
-        calendar = self._calendar_for(today)
         if mode == "month":
             start = today.replace(day=1)
         else:
             start = today - timedelta(days=today.weekday())
         total = 0
-        day = start
-        while day <= today:
+        for day, calendar in self._calendar_days(start, today):
             for _course, start_hm, end_hm in day_courses(tt, day, calendar):
                 total += max(
                     (minutes_of(end_hm) or 0) - (minutes_of(start_hm) or 0), 0
                 )
-            day += timedelta(days=1)
         return total / 60.0
 
-    def _render_rank_card(self, title: str, subtitle: str, rows: list[dict]) -> list:
+    def _render_rank_card(
+        self, title: str, subtitle: str, rows: list[dict], *,
+        day: date | None = None, dismissal_key: str = "", note: str = "",
+    ) -> list:
         """排行榜卡片：双列高密度头像网格，一页最多 28 人，失败退回文本。
 
         rows: [{"name", "label", "main", "sub", "avatar", "mine"}]
@@ -3001,15 +3081,17 @@ class ScheduleLitePlugin(Star):
                 name_size=17,
                 sub_size=13,
                 file_prefix="rank",
-                theme=self._image_theme(),
-                font_family=self._image_font(),
-                fonts_dir=self._fonts_dir(),
+                note_lines=[note] if note else [],
+                **self._image_style(day, dismissal_key=dismissal_key),
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[{PLUGIN_NAME}] 排行卡片生成失败: {e}")
             return []
 
-    def _render_grid_card(self, title: str, subtitle: str, cells: list[dict], *, footer_note: str = "") -> list:
+    def _render_grid_card(
+        self, title: str, subtitle: str, cells: list[dict], *,
+        footer_note: str = "", day: date | None = None,
+    ) -> list:
         """双列网格名单卡片（早八推送等场景）：失败返回空列表退回文本。"""
         try:
             cache_dir = self._plugin_data_dir() / "cache" / "grid"
@@ -3029,9 +3111,7 @@ class ScheduleLitePlugin(Star):
                 columns=2,
                 cell_h=64,
                 rows_per_col=10,
-                theme=self._image_theme(),
-                font_family=self._image_font(),
-                fonts_dir=self._fonts_dir(),
+                **self._image_style(day),
             )
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[{PLUGIN_NAME}] 网格卡片生成失败: {e}")
@@ -3163,6 +3243,7 @@ class ScheduleLitePlugin(Star):
                     f"{tomorrow:%m/%d} {weekday_cn(tomorrow)} · 共 {len(rows)} 人",
                     cells,
                     footer_note="发送 /课表 绑定课表",
+                    day=tomorrow,
                 )
                 image_chain = self._rank_image_chain(paths)
             if image_chain is not None:
@@ -3257,14 +3338,19 @@ class ScheduleLitePlugin(Star):
             weekday = max(1, min(int(self._cfg("recap_weekday", 5)), 7))
         except (TypeError, ValueError):
             weekday = 5
-        calendar = self._calendar_for(today)
-        holiday_eve = bool(calendar and calendar.holiday_eve(today))
-        if today.isoweekday() != weekday and not holiday_eve:
-            return
         if not self._in_broadcast_window(
             str(self._cfg("recap_time", "21:00") or "21:00"), "21:00", now_min
         ):
             return
+        # 假期内跳过常规榜，前夜和常规星期重合也只走一次发送流程。
+        if self._break_on(today):
+            return
+        tomorrow = today + timedelta(days=1)
+        name = self._break_on(tomorrow)
+        if today.isoweekday() != weekday and not name:
+            return
+        note = f"明天 {tomorrow:%m/%d} 起放假（{name}）" if name else ""
+        key = self._break_key(tomorrow, name) if name else ""
         mode = str(self._cfg("recap_mode", "week") or "week")
         if mode not in ("week", "month"):
             mode = "week"
@@ -3295,11 +3381,14 @@ class ScheduleLitePlugin(Star):
                     }
                     for index, (hours, name) in enumerate(ranked[:top_n], 1)
                 ],
+                day=today, dismissal_key=key, note=note,
             )
             image_chain = self._rank_image_chain(paths)
             lines = [f"📊 {label}累计上课榜", f"截至 {today:%m/%d}"]
             for index, (hours, name) in enumerate(ranked[:top_n], 1):
                 lines.append(f"#{index} {name} · {hours:.1f} 小时")
+            if note:
+                lines.append(note)
             text_chain = MessageChain().message("\n".join(lines))
             delivered, failures = await self._send_broadcast(
                 "recap", group_id, today, origin, [image_chain, text_chain], "累计榜"

@@ -141,9 +141,9 @@
             <label class="setting"><span><b>显示上课地点</b><small>默认关闭</small></span><input type="checkbox" id="set-show-location"></label>
             <label class="setting"><span><b>课表查询用图片</b><small>/课表 发卡片，失败回退文字</small></span><input type="checkbox" id="set-query-image"></label>
             <label class="setting"><span><b>图片深色模式</b><small>深色底浅色字，配深色背景</small></span><input type="checkbox" id="set-image-dark"></label>
-            <label class="setting"><span><b>图片主题</b><small>日常清爽 / 节前自动海报</small></span>
+            <label class="setting"><span><b>图片主题</b><small>按所查日期换图，不依赖节前提示</small></span>
               <select class="input" id="set-image-theme">
-                <option value="auto">自动（日常清爽，节前切换海报）</option>
+                <option value="auto">自动（日常清爽，节气与节日换图）</option>
                 <option value="fresh">日常清爽</option>
                 <option value="festival">节日海报</option>
                 <option value="classic">经典旧版</option>
@@ -167,15 +167,15 @@
           </div>
         </div>
         <div class="card">
-          <div class="section-head"><div><h2>节前查询提示</h2><p>假期开始前 1～2 天查询自己的近期课表时附带，不主动推送；需启用节假日数据</p></div></div>
+          <div class="section-head"><div><h2>节前摘要与放学祝福</h2><p>只在查询自己的课表时附带，不主动推送。祝福看实际课表，放假提示看假期缓存。</p></div></div>
           <div class="setting-grid">
-            <label class="setting"><span><b>节前课表摘要</b><small>假期前一天的课程和最后下课时间，默认关闭</small></span><input type="checkbox" id="set-query-holiday-reminder"></label>
-            <label class="setting"><span><b>节前祝福</b><small>独立开关，清明使用平安寄语，默认关闭</small></span><input type="checkbox" id="set-query-holiday-greeting"></label>
-            <label class="setting wide"><span><b>节前提示放进图片</b><small>关闭时随图片另附文字；图片失败时保留文字提示</small></span><input type="checkbox" id="set-query-holiday-image"></label>
+            <label class="setting"><span><b>节前课表摘要</b><small>提前 1～2 天看放假前一天的安排</small></span><input type="checkbox" id="set-query-holiday-reminder"></label>
+            <label class="setting"><span><b>放学结算祝福</b><small>末课最后 30 分钟起查今天可见。7 天内过节且中间没课就提前祝福，补课也算</small></span><input type="checkbox" id="set-query-holiday-greeting"></label>
+            <label class="setting wide"><span><b>摘要和祝福放进图片</b><small>关闭时随图片另附文字；图片失败时保留文字提示</small></span><input type="checkbox" id="set-query-holiday-image"></label>
           </div>
         </div>
         <div class="card">
-          <div class="section-head"><div><h2>卡片背景图</h2><p>课表、群友状态、排行卡片共用；留空为纯白</p></div></div>
+          <div class="section-head"><div><h2>卡片背景图</h2><p>课表、群友状态、排行卡片共用；留空使用主题底色</p></div></div>
           <div class="setting-grid">
             <label class="setting wide"><span><b>背景图</b><small>支持 JPG/PNG/WebP，最大 8 MB</small>
               <div class="row-actions" style="margin-top:10px">
@@ -211,7 +211,7 @@
             <label class="setting"><span><b>满课时间</b><small>HH:MM</small></span><input class="input short" id="set-showcase-time" placeholder="22:30"></label>
             <label class="setting"><span><b>最低课时</b><small>分钟</small></span><input class="input short" type="number" id="set-showcase-min"></label>
             <label class="setting"><span><b>最少人数</b><small>不足则不发送</small></span><input class="input short" type="number" id="set-showcase-users"></label>
-            <label class="setting"><span><b>周/月累计榜</b><small>周五或假日前一天</small></span><input type="checkbox" id="set-recap"></label>
+            <label class="setting"><span><b>周/月累计榜</b><small>默认周五发。法定假期前一天随榜提醒，假期内不发</small></span><input type="checkbox" id="set-recap"></label>
             <label class="setting"><span><b>发送星期</b><small>1=周一</small></span><input class="input short" type="number" id="set-recap-weekday"></label>
             <label class="setting"><span><b>发送时间</b><small>HH:MM</small></span><input class="input short" id="set-recap-time"></label>
             <label class="setting"><span><b>累计范围</b><small>本周或本月</small></span>

@@ -1,15 +1,18 @@
 """节前提示让空课日生成卡片时，日期文案和真实图片也应保持正确。"""
 
+import asyncio
 from datetime import date, datetime
+from pathlib import Path
 
 import pytest
 
 from schedule_lite_core import render
+from schedule_lite_core.festival_messages import DISMISSAL_GREETINGS
 from schedule_lite_core.holiday import HolidayCalendar
 from schedule_lite_core.model import Course, Timetable
 from schedule_lite_core.normalize import get_tz
 
-from .test_plugin_handlers import image_plugin
+from .test_plugin_handlers import _Event, _collect, image_plugin
 
 
 @pytest.mark.parametrize(
@@ -61,7 +64,7 @@ def test_preholiday_notes_render_in_real_day_image(image_plugin, monkeypatch, da
         pytest.skip("本机没有可用的中文字体")
     from PIL import Image
 
-    now = datetime(2026, 12, 30, 22, tzinfo=get_tz("Asia/Shanghai"))
+    now = datetime(2026, 12, 31, 17, 10, tzinfo=get_tz("Asia/Shanghai"))
     monkeypatch.setattr(image_plugin, "_now", lambda: now)
     image_plugin.config.update(
         query_holiday_reminder=True,
@@ -93,14 +96,18 @@ def test_preholiday_notes_render_in_real_day_image(image_plugin, monkeypatch, da
         return result
 
     monkeypatch.setattr(render, "_ellipsize", capture)
-    paths = image_plugin._render_day_card(tt, now.date(), next_note="\n".join(notes))
-    assert len(paths) == 1
-    with Image.open(paths[0]) as image:
+    event = _Event("/课表")
+    image_plugin.store.put(image_plugin._user_key(event), tt)
+    assert asyncio.run(_collect(image_plugin._dispatch(event))) == []
+    assert len(event.sent) == 1
+    with Image.open(Path(event.sent[0].chain[0].file)) as image:
         image.load()
         assert image.width == width
         assert image.height >= 400
     assert any("共 3 节，最后 17:40 下课" in note for note in notes)
-    assert any("元旦快乐" in note for note in notes)
+    assert DISMISSAL_GREETINGS["new_year"] in painted
+    assert "今日课表 · 放学结算" in painted
+    notes = [DISMISSAL_GREETINGS["new_year"], *notes]
     assert all(
         painted.get(note, "").replace(" ", "") == note.replace(" ", "")
         for note in notes

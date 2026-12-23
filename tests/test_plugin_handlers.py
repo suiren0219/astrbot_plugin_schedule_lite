@@ -1507,7 +1507,7 @@ def test_query_hint_includes_countdown_events(image_plugin):
 
     captured = {}
 
-    def fake_render(tt, d, *, label="", now_min=None, next_note=""):
+    def fake_render(tt, d, *, label="", now_min=None, next_note="", today=None, dismissal_key=""):
         captured["note"] = next_note
         return []
 
@@ -1577,7 +1577,7 @@ def test_query_image_gets_tomorrow_hint(image_plugin):
     _force_now(image_plugin, 22)
     captured = {}
 
-    def fake_render(tt, d, *, label="", now_min=None, next_note=""):
+    def fake_render(tt, d, *, label="", now_min=None, next_note="", today=None, dismissal_key=""):
         captured["note"] = next_note
         return []
 

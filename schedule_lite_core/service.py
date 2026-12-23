@@ -194,14 +194,11 @@ def day_entries(
     if tt.holiday_on(d):
         return []
 
-    weekday = d.weekday() + 1
+    # 校历的补班可能不在年度假期表里；未设置映射时仍按实际星期上课。
+    weekday = tt.makeup_weekday(d, getattr(holiday, "makeup_weekdays", None))
     if holiday is not None and holiday.is_off(d):
         base: list[Course] = []
     else:
-        if holiday is not None and holiday.is_workday(d):
-            weekday = tt.makeup_weekday(
-                d, getattr(holiday, "makeup_weekdays", None)
-            )
         base = [c for c in tt.weekday_courses(weekday) if c.weeks and week in c.weeks]
 
     # 从这一天调出的课程
@@ -283,6 +280,7 @@ def format_day(
     holiday_name = holiday.label(d) if holiday is not None else ""
     holiday_off = bool(holiday is not None and holiday.is_off(d))
     holiday_work = bool(holiday is not None and holiday.is_workday(d))
+    makeup_day = tt.makeup_weekday(d, getattr(holiday, "makeup_weekdays", None))
 
     if state == "before":
         term = tt.term_date()
@@ -299,10 +297,7 @@ def format_day(
     extra = ""
     if holiday_off:
         extra = f" · 🏮 {holiday_name or '法定假日'}放假"
-    elif holiday_work:
-        makeup_day = tt.makeup_weekday(
-            d, getattr(holiday, "makeup_weekdays", None)
-        )
+    elif holiday_work or makeup_day != d.isoweekday():
         extra = f" · 调休补班（按{WEEKDAY_CN[makeup_day - 1]}课表）"
     header = f"{prefix}{owner}{day_label} · 第 {week} 周（共 {tt.total_weeks} 周）{extra}"
 
