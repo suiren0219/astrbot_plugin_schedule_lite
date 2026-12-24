@@ -1,18 +1,15 @@
 # 部署安全指南（端口放行与 IP 保护）
 
-课表 Lite 家族的插件会把一些服务暴露在服务器端口上，这份文档解释**要放行哪些端口**、
-**为什么裸 IP 链接有风险**、以及**推荐的域名反代部署方式**。适用于：
+课表 Lite 家族的插件会把部分服务暴露在服务器端口上，这份文档解释**要放行哪些端口**、**为什么裸 IP 链接有风险**，以及**推荐的域名反代部署方式**。适用于：
 
 - 主插件课表 Lite（AstrBot WebUI 默认端口 `6185`，控制台页面挂在它下面）
-- 附属插件[课表 Lite 网页伴侣](https://github.com/suiren0219/astrbot_plugin_schedule_lite_web)
-  （独立 HTTP 服务，默认端口 `8766`）
+- 附属插件[课表 Lite 网页伴侣](https://github.com/suiren0219/astrbot_plugin_schedule_lite_web)（独立 HTTP 服务，默认端口 `8766`）
 
-> 课表 Lite 不会登录校园网或教务系统，也没有任何写接口；
-> 本文档只讨论「端口暴露」这一件事。
+> 课表 Lite 不会登录校园网或教务系统，网页伴侣也没有任何写接口；本文档只讨论「端口暴露」这一件事。
 
 ---
 
-## 1. 端口放行（不做外部就访问不了）
+## 1. 端口放行（不放行则外部无法访问）
 
 插件监听端口后，还需要在**两层**都放行，缺一不可：
 
@@ -82,7 +79,7 @@ http://123.45.67.89:8766/help
 server {
     listen 443 ssl;
     server_name kb.example.com;
-    # ssl_certificate / ssl_certificate_key 略（Let's Certbot 一条命令搞定）
+    # ssl_certificate / ssl_certificate_key 略（Let's Encrypt / Certbot 一条命令搞定）
 
     location /schedule/ {
         proxy_pass http://127.0.0.1:8766/;

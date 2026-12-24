@@ -6,52 +6,47 @@
 仓库：<https://github.com/suiren0219/astrbot_plugin_schedule_lite> ·
 反馈：<https://github.com/suiren0219/astrbot_plugin_schedule_lite/issues>
 
-[更新日志](CHANGELOG.md) · 当前源码版本 `v26.12.23`，以 `metadata.yaml` 为准；源码日志与 GitHub Release 分别记录。
+[更新日志](CHANGELOG.md) · 当前源码版本 `v26.12.23`（以 `metadata.yaml` 为准；源码日志与 GitHub Release 分别记录）
 
-后续只解决一些bug，不再更新
+> **维护状态**：后续仅修复 Bug，不再新增功能。
 
-BLBot 式课表功能的 AstrBot 独立实现，适合部署在 **QQ 群**里：群成员各自把课表 App
-导出的 `.ics`、分享口令或链接发给机器人完成绑定，之后任何人都能在群里同步查看
-「谁在上课、谁请假、谁今天没课」。重点在**导入**：把不同课表软件导出的数据统一成
-「第几周 + 星期几 + 起止时间」，再做去重合并、补全作息和异常提示。
+BLBot 式课表功能的 AstrBot 独立实现，适合部署在 **QQ 群**里：群成员各自把课表 App 导出的 `.ics`、分享口令或链接发给机器人完成绑定，之后任何人都能在群里同步查看「谁在上课、谁请假、谁今天没课」。重点在**导入**：把不同课表软件导出的数据统一成「第几周 + 星期几 + 起止时间」，再做去重合并、补全作息和异常提示。
 
-> 课表 Lite **不能直接对接校园网 / 教务系统**：不会登录教务系统、不会访问校园网，
-> 也不抓取成绩和个人信息；它只解析你主动发送的导出文件或分享口令。
+> 课表 Lite **不能直接对接校园网 / 教务系统**：不会登录教务系统、不会访问校园网，也不抓取成绩和个人信息；它只解析你主动发送的导出文件或分享口令。
 
 ## 功能
 
-- 多来源导入：Nexio 课程表分享口令/JSON/ICS、WakeUp 课程表口令/备份、iCalendar(.ics)、拾光课程表 JSON、通用 JSON/CSV
-- 文件先按名称过滤：自动导入只认 `.ics` / `.wakeup_schedule`，以及文件名带「课表 / 课程 / schedule」等关键词的 `.json` / `.csv` / `.txt`；其他文件不会被下载或解析
-- 广泛的 ICS 兼容：Nexio 课表、拾光课程表、WakeUp 等多数课表 App 都能导出
-  `.ics`，导出文件或分享链接直接导入即可；课程名、教师、地点、周次会从标题/描述里尽量提取
-- WebUI 控制台：AstrBot 插件页里管理课表数据（增删改、按课程名过滤、按群筛选）、节假日缓存和全部运行设置；支持在后台粘贴口令/链接/JSON/ICS 或文件直接导入；支持浅色、深色、跟随系统三态主题，并跟随 AstrBot 后台主题变化
-- 网页伴侣：装上附属插件 [astrbot_plugin_schedule_lite_web](https://github.com/suiren0219/astrbot_plugin_schedule_lite_web)
-  后，/课表 帮助 自动改为发网页链接（按章节浏览，群里不再刷帮助长图）；帮助图片版随时可切回
-- 图片输出：帮助手册渲染成 Markdown 长图，按合并转发一次发出；「群友在上什么课」是
-  状态卡片图片，人多自动分页（未装 Pillow 或找不到中文字体时自动退回文字）
-- 导入归一化：单双周、分段周次、`1-16/2` 步长、`1-2节` 节次、`8点30` 等时间写法
-- 自动合并：同一门课同名、同天、同时间、同地点被拆成多条时合并周次
-- 作息兜底：只有节次没有时间时使用内置默认作息；每份课表的作息可直接在「编辑课表」抽屉里改，不再占用插件配置页
-- 课表查询：今天/明天/周几/日期，支持 @群友
-- 群友在上什么课、今日/本周/学期课程时长榜；请假/翘课优先，无课排最后，人多自动隐藏无课
-- 学生自助：请假/销假、按日期调课（可互换）、查询节假日和补班、重要日期倒计时
-- 国务院节假日/调休：本地缓存，放假跳过课程，补班按对应星期上课
-- 定时节目：明日早八提醒（可艾特）、晚间满课榜、周五/假日前累计课时长榜，渲染成状态卡片图片（无字体退回文本），每个群每天最多一次
-- 上课提醒、课程备注、翘课状态、个人作息修改
-- 本地 JSON 存储，原子写入；教师一律不保存，地点可保存但默认不显示
-- 性能：按星期建立课程索引，状态查询走分钟级本地缓存，不依赖外部接口
-- 状态匹配优化：按「用户 + 分钟」缓存结果，多个群查询同一批人时只算一次；
-  课程快照按天分桶，换日即在后台预热当天全部用户，白天查询只命中当天这一类；
-  群成员与群 origin 走索引缓存，写盘即失效；下一节课用二分查找；
-  状态卡片图片缓存按天分目录并自动清理
+**导入与归一化**
+- **多来源导入**：支持 Nexio 课程表分享口令 / JSON / ICS、WakeUp 课程表口令 / 备份、iCalendar（`.ics`）、拾光课程表 JSON 及通用 JSON / CSV
+- **按文件名预过滤**：自动导入只识别 `.ics` / `.wakeup_schedule`，以及文件名包含「课表 / 课程 / schedule」等关键词的 `.json` / `.csv` / `.txt`；其他文件不会被下载或解析
+- **广泛的 ICS 兼容**：Nexio 课表、拾光课程表、WakeUp 等多数课表 App 均可导出 `.ics`，发送文件或链接即可导入，课程名、教师、地点、周次会从标题 / 描述中尽量提取
+- **导入归一化与自动合并**：兼容单双周、分段周次、`1-16/2` 步长、`1-2节` 节次、`8点30` 等时间写法；同名、同天、同时间、同地点的拆分记录自动合并周次
+- **作息兜底**：只有节次没有具体时间时使用内置默认作息；每份课表的作息可直接在控制台「编辑课表」抽屉里修改，不再占用插件配置页
+
+**课表查询与群聊互动**
+- **多维度查询**：支持查今天 / 明天 / 周几 / 指定日期，支持 `@群友` 查看他人课表
+- **群友状态与时长榜**：支持「群友在上什么课」及今日 / 本周 / 本月 / 学期课程时长榜；翘课 / 请假优先展示，无课排最后，人多自动隐藏无课
+- **学生自助**：支持请假 / 销假、按日期调课（支持互换）、个人自定义放假、查询节假日与补班、重要日期倒计时，以及上课提醒、课程备注、翘课状态与个人作息修改
+
+**图片卡片与帮助**
+- **图片输出**：帮助手册渲染成 Markdown 长图并通过合并转发一次发出；「群友在上什么课」、课表查询、时长榜与早八推送均支持状态卡片图片，人多自动分页（未装 Pillow 或缺少中文字体时自动退回文字）
+- **网页伴侣联动**：安装附属插件 [astrbot_plugin_schedule_lite_web](https://github.com/suiren0219/astrbot_plugin_schedule_lite_web) 后，`/课表 帮助` 自动改为发送网页链接（按章节浏览，群里不再刷帮助长图），也可随时切回图片版
+
+**节假日与定时节目**
+- **国务院节假日 / 调休**：本地缓存年度放假与补班安排，放假自动跳过常规课程，补班按对应星期上课
+- **定时节目**：支持明日早八提醒（可逐个艾特）、晚间满课榜、周五 / 假日前累计课时榜，渲染成状态卡片图片（无字体退回文本），每个群每天最多触发一次
+
+**WebUI 控制台、存储与性能**
+- **WebUI 控制台**：在 AstrBot 插件页内管理课表数据（增删改、按课程名过滤、按群筛选）、节假日缓存和全部运行设置；支持在后台粘贴口令 / 链接 / JSON / ICS 或上传文件导入；支持浅色、深色、跟随系统三态主题，并自动跟随 AstrBot 后台主题
+- **本地隐私存储**：本地 JSON 存储与原子写入；任课教师一律不保存，上课地点可保存但默认不显示
+- **本地索引与缓存优化**：按星期建立课程索引，状态查询走「用户 + 分钟」本地缓存，不依赖外部接口；课程快照按天分桶，换日即后台预热当天全部用户；群成员与群 origin 走索引缓存并写盘失效；下一节课采用二分查找；状态卡片图片按天分目录缓存并自动清理
 
 ## 安装
 
-1. 把整个 `astrbot_plugin_schedule_lite` 目录放进 AstrBot 的 `data/plugins/`
-2. 在面板启用插件，按需修改配置
-3. 依赖：AstrBot ≥ 4.10.4、`aiohttp`、`Pillow`；Windows 上建议装 `tzdata` 以正确解析其他时区（缺省仍可用 UTC+8）
-4. 图片功能需要中文字体。Windows/macOS 会自动找到系统字体；Linux 服务器请安装
-   `fonts-noto-cjk` 或在配置里填 `font_path`
+1. 将整个 `astrbot_plugin_schedule_lite` 目录放入 AstrBot 的 `data/plugins/`
+2. 安装 Python 依赖（`pip install -r requirements.txt`），在面板中启用插件并按需修改配置
+3. 运行环境要求：AstrBot ≥ 4.10.4、`aiohttp>=3.9`、`Pillow>=10.0`；Windows 建议安装 `tzdata>=2024.1` 以正确解析其他时区（缺省仍可用 UTC+8）
+4. 图片功能需要中文字体：Windows / macOS 会自动匹配系统字体；Linux 服务器请安装 `fonts-noto-cjk`，或在配置中通过 `font_path` 指定字体文件
 
 ## 指令
 
@@ -362,57 +357,59 @@ Miuix 目前只提供 Compose Multiplatform 组件，没有可直接引用的 We
 
 | 配置项 | 默认 | 说明 |
 | --- | --- | --- |
-| `default_total_weeks` | 20 | 数据没有总周数时使用 |
-| `timezone` | Asia/Shanghai | 课表解释时区 |
-| `store_location` | true | 是否保存上课地点（可保存，默认不展示） |
-| `show_location` | false | 是否在查询/状态/提醒里显示地点 |
-| `allow_group_query` | true | 允许查他人课表 |
-| `allow_cross_group` | false | 允许跨群查询 |
-| `session_scope_mode` | all | 会话生效范围：`all` / `whitelist` / `blacklist` |
+| `default_total_weeks` | `20` | 数据没有总周数时使用 |
+| `timezone` | `Asia/Shanghai` | 课表解释时区 |
+| `store_location` | `true` | 是否保存上课地点（可保存，默认不展示） |
+| `show_location` | `false` | 是否在查询/状态/提醒里显示地点 |
+| `allow_group_query` | `true` | 允许查他人课表 |
+| `allow_cross_group` | `false` | 允许跨群查询 |
+| `session_scope_mode` | `all` | 会话生效范围：`all` / `whitelist` / `blacklist` |
 | `session_scope_list` | 空 | 生效范围名单，每行一个群号或会话 ID；留空不限制 |
-| `allow_network` | true | 允许联网导入 |
-| `allow_private_network` | false | 允许访问内网地址（默认防 SSRF） |
+| `allow_network` | `true` | 允许联网导入 |
+| `allow_private_network` | `false` | 允许访问内网地址（默认防 SSRF） |
 | `nexio_share_url` | 空 | 自建 Nexio 口令服务地址；留空用官方 HTTPS 域名 |
-| `max_file_kb` | 2048 | 导入文件大小上限 |
-| `notify_enabled` | true | 提醒总开关 |
-| `notify_check_seconds` | 60 | 提醒检查间隔 |
-| `llm_knowledge_enabled` | true | 向允许会话的 LLM 请求追加课表 Lite 使用手册，供模型回答插件用法 |
-| `help_image` | true | 帮助用合并转发图片 |
-| `everyone_image` | true | 群友状态用图片卡片 |
-| `avatar_enabled` | true | 状态卡片拉取 QQ 头像，失败回退首字母 |
-| `query_image` | true | 课表查询发图片卡片，关闭后回到文字 |
-| `query_holiday_reminder` | false | 假期前 1～2 天查询时附带节前一天的课表摘要 |
-| `query_holiday_greeting` | false | 查询本人今日课表时附带放学结算祝福，末课最后 30 分钟起生效 |
-| `query_holiday_image` | false | 节前摘要和放学祝福嵌入图片；关闭时随图另附文字 |
+| `max_file_kb` | `2048` | 导入文件大小上限 |
+| `notify_enabled` | `true` | 提醒总开关 |
+| `notify_check_seconds` | `60` | 提醒检查间隔 |
+| `llm_knowledge_enabled` | `true` | 向允许会话的 LLM 请求追加课表 Lite 使用手册，供模型回答插件用法 |
+| `help_image` | `true` | 帮助用合并转发图片 |
+| `prefer_web_help` | `true` | 安装「课表 Lite 网页伴侣」时，`/课表 帮助` 优先发送网页链接而非长图 |
+| `everyone_image` | `true` | 群友状态用图片卡片 |
+| `avatar_enabled` | `true` | 状态卡片拉取 QQ 头像，失败回退首字母 |
+| `query_image` | `true` | 课表查询发图片卡片，关闭后回到文字 |
+| `query_holiday_reminder` | `false` | 假期前 1～2 天查询时附带节前一天的课表摘要 |
+| `query_holiday_greeting` | `false` | 查询本人今日课表时附带放学结算祝福，末课最后 30 分钟起生效 |
+| `query_holiday_image` | `false` | 节前摘要和放学祝福嵌入图片；关闭时随图另附文字 |
 | `image_background` | 空 | 卡片背景图路径；控制台上传后自动填 `assets/background.png` |
-| `image_background_dim` | 55 | 背景淡化程度，0 接近原图、90 几乎纯白 |
-| `image_dark` | false | 图片深色模式：深色底、浅色字，配深色背景更和谐 |
-| `image_theme` | auto | 图片主题：`auto` 日常清爽，节气和节日换图；可固定为 `fresh`、`festival`、`classic` |
-| `image_font` | auto | 图片字体：`auto` 跟随主题、`sans` 黑体、`serif` 宋体标题、`wenkai` 文楷标题 |
-| `image_scrim` | 45 | 深色模式下背景图上叠加的深色遮罩强度，0 不加 |
-| `image_quality` | 85 | 带背景图的卡片用 JPEG 发送时的质量，越低越省流量 |
-| `image_width` | 900 | 渲染图片宽度（像素） |
+| `image_background_dim` | `55` | 背景淡化程度，0 接近原图、90 几乎纯白 |
+| `image_dark` | `false` | 图片深色模式：深色底、浅色字，配深色背景更和谐 |
+| `image_theme` | `auto` | 图片主题：`auto` 日常清爽，节气和节日换图；可固定为 `fresh`、`festival`、`classic` |
+| `image_font` | `auto` | 图片字体：`auto` 跟随主题、`sans` 黑体、`serif` 宋体标题、`wenkai` 文楷标题 |
+| `image_scrim` | `45` | 深色模式下背景图上叠加的深色遮罩强度，0 不加 |
+| `image_quality` | `85` | 带背景图的卡片用 JPEG 发送时的质量，越低越省流量 |
+| `image_width` | `900` | 渲染图片宽度（像素） |
 | `font_path` | 空 | 自定义中文字体路径（Linux 常用） |
-| `everyone_page_size` | 8 | 状态卡片每页人数 |
-| `everyone_hide_idle_over` | 12 | 超过多少人时隐藏无课同学；0 表示不隐藏 |
-| `everyone_active_days` | 3 | 「/课表 在上」只显示最近 N 天在本群发言的人；0 表示关闭 |
-| `holiday_enabled` | true | 启用国务院节假日/调休判断 |
-| `holiday_api_url` | timor.tech | 支持 `{year}` 占位符，失败自动换备用源 |
-| `holiday_cache_hours` | 24 | 后台刷新本地缓存的间隔（小时） |
+| `everyone_page_size` | `8` | 状态卡片每页人数 |
+| `everyone_hide_idle_over` | `12` | 超过多少人时隐藏无课同学；0 表示不隐藏 |
+| `everyone_active_days` | `3` | 「/课表 在上」只显示最近 N 天在本群发言的人；0 表示关闭 |
+| `holiday_enabled` | `true` | 启用国务院节假日/调休判断 |
+| `holiday_api_url` | `https://timor.tech/api/holiday/year/{year}` | 支持 `{year}` 占位符，失败自动换备用源（holiday-cn） |
+| `holiday_cache_hours` | `24` | 后台刷新本地缓存的间隔（小时） |
 | `makeup_weekday_map` | 空 | 全局补班映射，每行 `2026-10-10 周四`；个人设置优先 |
-| `showcase_enabled` | false | 开启晚间满课榜 |
-| `showcase_time` | 22:30 | 满课榜发送时间 |
-| `showcase_min_minutes` | 300 | 满课榜最低课时（分钟） |
-| `showcase_min_users` | 2 | 满课榜最少人数，不足不发 |
-| `recap_enabled` | false | 开启周/月累计榜 |
-| `recap_weekday` | 5 | 累计榜发送星期（1=周一，5=周五） |
-| `recap_time` | 21:00 | 累计榜发送时间 |
-| `recap_mode` | week | `week` 本周 / `month` 本月 |
-| `recap_top` | 5 | 累计榜展示人数 |
-| `early_enabled` | false | 启用前一夜的明日早八推送 |
-| `early_time` | 21:30 | 早八推送时间（前一晚） |
-| `early_max_start` | 08:00 | 首节课开始不晚于该值才推送 |
-| `early_at` | false | 推送时逐个艾特同学 |
+| `showcase_enabled` | `false` | 开启晚间满课榜 |
+| `showcase_time` | `22:30` | 满课榜发送时间 |
+| `showcase_min_minutes` | `300` | 满课榜最低课时（分钟） |
+| `showcase_min_users` | `2` | 满课榜最少人数，不足不发 |
+| `recap_enabled` | `false` | 开启周/月累计榜 |
+| `recap_weekday` | `5` | 累计榜发送星期（1=周一，5=周五） |
+| `recap_time` | `21:00` | 累计榜发送时间 |
+| `recap_mode` | `week` | `week` 本周 / `month` 本月 |
+| `recap_top` | `5` | 累计榜展示人数 |
+| `early_enabled` | `false` | 启用前一夜的明日早八推送 |
+| `early_time` | `21:30` | 早八推送时间（前一晚） |
+| `early_max_start` | `08:00` | 首节课开始不晚于该值才推送 |
+| `early_at` | `false` | 推送时逐个艾特同学 |
+| `early_image` | `true` | 早八推送发送双列图片卡片；关闭或生成失败时退回文字名单 |
 
 ## 已知限制
 
