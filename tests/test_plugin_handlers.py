@@ -2062,7 +2062,10 @@ def test_broadcast_claim_released_on_failure(tmp_path):
     assert ctx.calls == per_round * 3
 
 
-def test_broadcast_failures_reset_next_day(tmp_path):
+@pytest.mark.parametrize(
+    "current_day", ["2026-09-13", "2026-12-31", "2027-02-28"]
+)
+def test_broadcast_failures_reset_next_day(tmp_path, monkeypatch, current_day):
     """换天失败计数清零，新的一天还能正常补发。"""
     import main as plugin_main
     from datetime import datetime, timedelta
@@ -2084,7 +2087,10 @@ def test_broadcast_failures_reset_next_day(tmp_path):
         ctx,
         {"showcase_enabled": True, "showcase_time": "22:30", "showcase_min_minutes": 60, "showcase_min_users": 1},
     )
-    now = datetime(2026, 12, 31, 22, 31, tzinfo=plugin._now().tzinfo)
+    now = datetime.fromisoformat(current_day).replace(
+        hour=22, minute=31, tzinfo=plugin._now().tzinfo
+    )
+    monkeypatch.setattr(plugin, "_now", lambda: now)
     today = now.date()
     next_day = today + timedelta(days=1)
     tt = Timetable(
@@ -2105,9 +2111,18 @@ def test_broadcast_failures_reset_next_day(tmp_path):
     assert plugin._broadcast_state.get("showcase", {}).get("g1") == now.date().isoformat()  # 放弃后名额保留
 
     # 换天计数清零
+    next_moment = now + timedelta(days=1)
+    monkeypatch.setattr(plugin, "_now", lambda: next_moment)
+    failed_calls = ctx.calls
+    assert plugin._broadcast_failures_today("showcase", "g1", next_day) == 0
+    asyncio.run(plugin._check_scheduled_broadcasts(next_moment))
+    assert ctx.calls > failed_calls
+    assert plugin._broadcast_failures["showcase"]["g1"] == (next_day.isoformat(), 1)
+    assert "g1" not in plugin._broadcast_state.get("showcase", {})
+
     failed_calls = ctx.calls
     ctx.fail = False
-    asyncio.run(plugin._check_scheduled_broadcasts(now + timedelta(days=1)))
+    asyncio.run(plugin._check_scheduled_broadcasts(next_moment))
     assert ctx.calls == failed_calls + 1
     assert plugin._broadcast_state.get("showcase", {}).get("g1") == next_day.isoformat()
 
@@ -2771,18 +2786,21 @@ END:VCALENDAR
     assert plugin.store.get(plugin._user_key(event)).term_guessed is False
 
 
-def test_countdown_prefers_holiday(plugin):
-    from datetime import datetime
+@pytest.mark.parametrize("current_day", ["2026-09-07", "2026-12-30"])
+def test_countdown_prefers_holiday(plugin, monkeypatch, current_day):
+    from datetime import datetime, timedelta
 
     from schedule_lite_core.holiday import HolidayCalendar
 
-    plugin._now = lambda: datetime(2026, 12, 30, 12)
-    plugin._holidays[2026] = HolidayCalendar(
-        year=2026, days={"2026-12-25": {"name": "已过期", "off": True}},
-    )
-    plugin._holidays[2027] = HolidayCalendar(
-        year=2027, days={"2027-01-01": {"name": "寒假", "off": True}},
-    )
+    now = datetime.fromisoformat(current_day).replace(hour=12)
+    monkeypatch.setattr(plugin, "_now", lambda: now)
+    expired = now.date() - timedelta(days=5)
+    holiday = now.date() + timedelta(days=2)
+    for day, name in ((expired, "已过期"), (holiday, "寒假")):
+        calendar = plugin._holidays.setdefault(
+            day.year, HolidayCalendar(year=day.year, days={})
+        )
+        calendar.days[day.isoformat()] = {"name": name, "off": True}
     out = asyncio.run(_collect(plugin._h_countdown(_Event())))
     assert "假期倒计时" in out[0]
     assert "寒假" in out[0] and "还有 2 天" in out[0]
