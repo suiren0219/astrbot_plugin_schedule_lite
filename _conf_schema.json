@@ -162,10 +162,10 @@
     "hint": "查自己今天的课表时，从末课最后 30 分钟起显示。往后看 7 天，直到节日都没课就提前祝福；还有补课则等最后一次放学。普通节气只在当天祝福，无课、请假不触发。不主动推送。"
   },
   "query_holiday_image": {
-    "description": "🖼️ 摘要和祝福放进图片",
+    "description": "🖼️ 摘要和放学祝福放进图片",
     "type": "bool",
     "default": false,
-    "hint": "开启后把已启用的节前课表提示和祝福放在图片底部；关闭时随图片另附简短文字。图片关闭、生成或发送失败时，提示随完整文字课表发送。"
+    "hint": "开启后把节前课表摘要和放学祝福放在图片底部，关闭时随图附文字。图片不可用时随文字课表发送。节日页眉祝福由「卡片祝福」控制。"
   },
   "image_background": {
     "description": "🖼️ 卡片背景图",
@@ -206,7 +206,23 @@
       "节日海报",
       "经典旧版"
     ],
-    "hint": "按所查日期显示二十四节气和九个主要节日的插画，支持回看。个人放学结算和法定假期前一天的累计榜可提前换图。插画不决定是否停课。"
+    "hint": "自动或节日海报按查询日期显示节名与插画，节日前两天显示倒计时，普通节气当天换图。课程和补课按实际安排显示。"
+  },
+  "festival_art": {
+    "description": "🎨 节日插画",
+    "type": "string",
+    "default": "illustration",
+    "options": ["illustration", "legacy"],
+    "labels": ["新版插画", "旧版插画"],
+    "hint": "新版含 33 幅节日和节气插画。旧版优先显示元旦、春节、清明、劳动节、端午、中秋和国庆的原插画，其他日期用新版。"
+  },
+  "festival_greeting": {
+    "description": "💌 卡片祝福",
+    "type": "string",
+    "default": "local",
+    "options": ["local", "llm", "off"],
+    "labels": ["本地祝福", "LLM 祝福", "关闭页眉祝福"],
+    "hint": "查询自己的节日或节气卡片时，默认在页眉送一句本地祝福，无课也可见。LLM 仅在查本人今天时使用当前会话模型，只提交内置节名和写作要求，超时或失败时用本地祝福。命中放学祝福时仅显示放学祝福。"
   },
   "image_font": {
     "description": "🔤 图片字体风格",
@@ -219,12 +235,12 @@
       "wenkai"
     ],
     "labels": [
-      "跟随主题（日常黑体 / 节日宋体标题）",
+      "自动（中文黑体）",
       "现代黑体",
-      "节日宋体标题",
+      "宋体标题",
       "霞鹜文楷标题"
     ],
-    "hint": "标题和课程名使用所选字体，时间与说明仍用黑体保证清晰。可把 SourceHanSansCN-Regular.otf、SourceHanSerifCN-SemiBold.otf、LXGWWenKai-Regular.ttf 等字体放到插件数据目录 fonts/ 下，无需改系统字体；找不到时自动回退。"
+    "hint": "标题可选黑体、宋体或文楷，课程名和时间优先用黑体。可把 SourceHanSansCN-Regular.otf、SourceHanSerifCN-SemiBold.otf、LXGWWenKai-Regular.ttf 等放到数据目录 fonts/ 下。无法加载或缺少中文字形时自动寻找可用中文字体。"
   },
   "image_scrim": {
     "description": "🕶️ 背景遮罩强度",

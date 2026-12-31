@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from zipfile import ZipFile
 
-from schedule_lite_core.render import FESTIVAL_ART
+from schedule_lite_core.render import FESTIVAL_ART, LEGACY_ART
 
 
 def test_market_zip_size_and_festival_assets(tmp_path, monkeypatch):
@@ -24,7 +24,9 @@ def test_market_zip_size_and_festival_assets(tmp_path, monkeypatch):
         assert prefix + "season_dates.json" in names
         assert prefix + "festival_messages.py" in names
         assert {assets + filename for filename in FESTIVAL_ART.values()} <= names
-        assert not any(p.startswith(assets) and p.endswith(".png") for p in names)
+        legacy = {assets + filename for files in LEGACY_ART.values() for filename in files}
+        assert len(LEGACY_ART) == 7 and len(legacy) == 9
+        assert {p for p in names if p.startswith(assets) and p.endswith(".png")} == legacy
         assert assets + "SOURCES.md" in names
         for license_file in (root / "schedule_lite_core/festival_assets/licenses").glob("*.txt"):
             assert assets + "licenses/" + license_file.name in names

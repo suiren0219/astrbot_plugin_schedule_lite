@@ -10,5 +10,10 @@
 
 docs/promo/ export-ignore
 schedule_lite_core/festival_assets/*.png export-ignore
+schedule_lite_core/festival_assets/jubilee-*-mid.png -export-ignore
+schedule_lite_core/festival_assets/game-icons-willow-tree.png -export-ignore
+schedule_lite_core/festival_assets/shuqikhor-rain.png -export-ignore
+schedule_lite_core/festival_assets/fluentui-fireworks_flat.png -export-ignore
+schedule_lite_core/festival_assets/fluentui-sparkler_color.png -export-ignore
 tests/ export-ignore
 .github/ export-ignore

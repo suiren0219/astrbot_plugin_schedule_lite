@@ -141,19 +141,19 @@
             <label class="setting"><span><b>显示上课地点</b><small>默认关闭</small></span><input type="checkbox" id="set-show-location"></label>
             <label class="setting"><span><b>课表查询用图片</b><small>/课表 发卡片，失败回退文字</small></span><input type="checkbox" id="set-query-image"></label>
             <label class="setting"><span><b>图片深色模式</b><small>深色底浅色字，配深色背景</small></span><input type="checkbox" id="set-image-dark"></label>
-            <label class="setting"><span><b>图片主题</b><small>按所查日期换图，不依赖节前提示</small></span>
+            <label class="setting"><span><b>图片主题</b><small>自动和节日海报会按查询日期换图</small></span>
               <select class="input" id="set-image-theme">
-                <option value="auto">自动（日常清爽，节气与节日换图）</option>
+                <option value="auto">自动换图</option>
                 <option value="fresh">日常清爽</option>
                 <option value="festival">节日海报</option>
                 <option value="classic">经典旧版</option>
               </select>
             </label>
-            <label class="setting"><span><b>图片字体</b><small>标题字体；时间正文仍用黑体</small></span>
+            <label class="setting"><span><b>图片字体</b><small>课程名和时间优先用黑体</small></span>
               <select class="input" id="set-image-font">
-                <option value="auto">跟随主题（日常黑体 / 节日宋体）</option>
+                <option value="auto">自动（黑体）</option>
                 <option value="sans">现代黑体</option>
-                <option value="serif">节日宋体标题</option>
+                <option value="serif">宋体标题</option>
                 <option value="wenkai">霞鹜文楷标题</option>
               </select>
             </label>
@@ -167,11 +167,24 @@
           </div>
         </div>
         <div class="card">
-          <div class="section-head"><div><h2>节前摘要与放学祝福</h2><p>只在查询自己的课表时附带，不主动推送。祝福看实际课表，放假提示看假期缓存。</p></div></div>
+          <div class="section-head"><div><h2>节日卡片与祝福</h2><p>节日前两天显示倒计时，节气当天换图。祝福仅在查自己的课表时显示。</p></div></div>
           <div class="setting-grid">
+            <label class="setting"><span><b>节日插画</b><small>新版共 33 幅，旧版覆盖元旦等 7 个节日，其余用新版</small></span>
+              <select class="input" id="set-festival-art">
+                <option value="illustration">新版插画</option>
+                <option value="legacy">旧版插画</option>
+              </select>
+            </label>
+            <label class="setting"><span><b>卡片祝福</b><small>默认显示在页眉。LLM 只在查今天时用当前会话模型，仅提供节名和写作要求，失败时用本地祝福</small></span>
+              <select class="input" id="set-festival-greeting">
+                <option value="local">本地祝福</option>
+                <option value="llm">LLM 祝福</option>
+                <option value="off">关闭页眉祝福</option>
+              </select>
+            </label>
             <label class="setting"><span><b>节前课表摘要</b><small>提前 1～2 天看放假前一天的安排</small></span><input type="checkbox" id="set-query-holiday-reminder"></label>
-            <label class="setting"><span><b>放学结算祝福</b><small>末课最后 30 分钟起查今天可见。7 天内过节且中间没课就提前祝福，补课也算</small></span><input type="checkbox" id="set-query-holiday-greeting"></label>
-            <label class="setting wide"><span><b>摘要和祝福放进图片</b><small>关闭时随图片另附文字；图片失败时保留文字提示</small></span><input type="checkbox" id="set-query-holiday-image"></label>
+            <label class="setting"><span><b>放学结算祝福</b><small>末课结束前 30 分钟起查今天可见。计入补课，触发后替代页眉祝福</small></span><input type="checkbox" id="set-query-holiday-greeting"></label>
+            <label class="setting wide"><span><b>摘要和放学祝福放进图片</b><small>开启后显示在图片底部，关闭时随图附文字</small></span><input type="checkbox" id="set-query-holiday-image"></label>
           </div>
         </div>
         <div class="card">

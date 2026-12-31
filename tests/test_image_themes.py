@@ -16,9 +16,12 @@ from .test_preholiday_query import holiday_query
 def test_auto_theme_switches_festival_around_holiday(holiday_query):
     plugin, _tt, _event = holiday_query
     assert plugin._image_theme(date(2026, 12, 29)) == "fresh"
-    # 节前的插画只在放学结算时提前出现，查看其他日期不提前祝福。
-    assert plugin._image_theme(date(2026, 12, 30)) == "fresh"
-    assert plugin._image_theme(date(2026, 12, 31)) == "fresh"
+    # 预告按所查日期计算，跨年也可提前两天看到元旦。
+    for day, countdown in [(30, 2), (31, 1)]:
+        style = plugin._image_style(date(2026, 12, day))
+        assert style["theme"] == "festival" and style["festival_key"] == "new_year"
+        assert style["festival_title"] == "元旦"
+        assert style["festival_caption"] == f"节前 · 01/01 · 还有 {countdown} 天"
     assert plugin._image_theme(date(2027, 1, 1)) == "festival"
     assert plugin._image_theme(date(2027, 1, 2)) == "festival"
     assert plugin._image_theme(date(2027, 1, 4)) == "fresh"
@@ -32,6 +35,7 @@ def test_auto_theme_switches_festival_around_holiday(holiday_query):
 
     plugin.config["image_theme"] = "auto"
     plugin.config["holiday_enabled"] = False
+    assert plugin._image_style(date(2026, 12, 30))["festival_key"] == "new_year"
     assert plugin._image_style(date(2027, 1, 1))["festival_key"] == "new_year"
     assert plugin._image_theme(date(2027, 1, 2)) == "fresh"
     plugin._holidays.clear()
@@ -96,7 +100,9 @@ def test_festival_art_does_not_cover_courses(tmp_path, monkeypatch, key):
 def test_theme_font_family_mapping():
     assert render._theme_font_family("fresh", "auto", "title") == "sans"
     assert render._theme_font_family("fresh", "auto", "body") == "sans"
-    assert render._theme_font_family("festival", "auto", "title") == "serif"
+    assert render._theme_font_family("festival", "auto", "title") == "sans"
+    assert render._theme_font_family("festival", "serif", "title") == "serif"
+    assert render._theme_font_family("festival", "serif", "body") == "sans"
     assert render._theme_font_family("festival", "auto", "body") == "sans"
     assert render._theme_font_family("fresh", "wenkai", "title") == "wenkai"
     assert render._theme_font_family("fresh", "wenkai", "body") == "sans"
@@ -104,12 +110,58 @@ def test_theme_font_family_mapping():
 
 
 def test_fonts_dir_takes_precedence(tmp_path):
+    from shutil import copyfile
+
+    if not render.available():
+        pytest.skip("本机没有可用的中文字体")
     fonts = tmp_path / "fonts"
     fonts.mkdir()
-    (fonts / "SourceHanSerifCN-SemiBold.otf").write_bytes(b"placeholder")
+    copyfile(render._font_pair()[0], fonts / "SourceHanSerifCN-SemiBold.otf")
     regular, bold = render._font_pair("", "serif", str(fonts), "title")
     assert regular == str(fonts / "SourceHanSerifCN-SemiBold.otf")
     assert bold == regular
+
+
+def test_unusable_font_does_not_disable_fallback(tmp_path):
+    broken = tmp_path / "SourceHanSansCN-Regular.otf"
+    broken.write_bytes(b"not a font")
+    assert render._font_index(str(broken)) is None
+    assert render._font_pair(str(broken), "sans", str(tmp_path)) == render._font_pair()
+
+
+def test_font_collection_uses_simplified_face(monkeypatch, tmp_path):
+    class Face:
+        def __init__(self, index):
+            self.index = index
+
+        def getname(self):
+            return ("Noto Sans CJK " + ("JP", "KR", "SC")[self.index], "Regular")
+
+        def getmask(self, ch):
+            return ch.encode()
+
+    path = tmp_path / "NotoSansCJK-Regular.ttc"
+    path.touch()
+    monkeypatch.setattr(render.ImageFont, "truetype", lambda path, size, index: Face(index))
+    assert render._font(str(path), 24).index == 2
+
+
+def test_legacy_art_and_jpeg_are_mutual_fallbacks(tmp_path, monkeypatch):
+    from shutil import copyfile
+
+    assets = render.FESTIVAL_ART_DIR
+    monkeypatch.setattr(render, "FESTIVAL_ART_DIR", tmp_path)
+    key = "new_year"
+    legacy = render.LEGACY_ART[key][0]
+    current = render.FESTIVAL_ART[key]
+    assert render._load_banner_art(key, False, 720, 200) is None
+    copyfile(assets / legacy, tmp_path / legacy)
+    assert render._load_banner_art(key, False, 720, 200).mode == "RGBA"
+    copyfile(assets / current, tmp_path / current)
+    assert render._load_banner_art(key, True, 720, 200).mode == "RGBA"
+    assert render._load_banner_art(key, False, 720, 200).mode == "RGB"
+    (tmp_path / legacy).write_bytes(b"broken")
+    assert render._load_banner_art(key, True, 720, 200).mode == "RGB"
 
 
 def test_theme_palettes_keep_contrast():
@@ -195,7 +247,7 @@ def test_styled_day_card_draws_course_badges_and_notes(tmp_path, monkeypatch):
         next_note="放假准备 · 元旦 01/01 起放假",
         theme="festival",
     )
-    assert "节日主题" in "\n".join(seen)
+    assert "元旦" in seen and "节日主题" not in "\n".join(seen)
 
 
 def test_render_everyone_and_grid_accept_theme(tmp_path):
@@ -244,16 +296,18 @@ def test_plugin_passes_theme_and_font_to_renderers(holiday_query, monkeypatch):
 
     tt.courses.append(Course(name="普通课", day=2, weeks=[18], start="10:00", end="11:40"))
     plugin._render_day_card(tt, date(2026, 12, 30))
-    assert captured["day"]["theme"] == "fresh"
+    assert captured["day"]["theme"] == "festival"
+    assert captured["day"]["festival_title"] == "元旦"
     assert captured["day"]["font_family"] == "serif"
     plugin._render_day_card(tt, date(2026, 12, 31), dismissal_key="new_year")
     assert captured["day"]["theme"] == "festival"
     assert captured["day"]["festival_key"] == "new_year"
-    assert captured["day"]["festival_caption"] == "节前"
+    assert captured["day"]["festival_caption"] == "节前 · 01/01 · 还有 1 天"
     plugin._render_day_card(tt, date(2026, 12, 29))
     assert captured["day"]["theme"] == "fresh"
     plugin._render_everyone([], title="群友", subtitle="")
-    assert captured["everyone"]["theme"] == "fresh"
+    assert captured["everyone"]["theme"] == "festival"
+    assert captured["everyone"]["festival_key"] == "new_year"
     plugin._render_grid_card("标题", "副标题", [], day=date(2027, 1, 1))
     assert captured["grid"]["theme"] == "festival"
     assert captured["grid"]["festival_key"] == "new_year"
@@ -278,13 +332,18 @@ def test_image_theme_settings_save_and_validate(image_plugin):
 
     assert image_plugin._settings_view()["image_theme"] == "auto"
     assert image_plugin._settings_view()["image_font"] == "auto"
-    web.request.body = {"image_theme": "festival", "image_font": "wenkai"}
+    assert image_plugin._settings_view()["festival_art"] == "illustration"
+    assert image_plugin._settings_view()["festival_greeting"] == "local"
+    web.request.body = {"image_theme": "festival", "image_font": "wenkai",
+                        "festival_art": "legacy", "festival_greeting": "llm"}
     result = asyncio.run(image_plugin._api_settings_save())
     assert result["status"] == "ok"
     view = asyncio.run(image_plugin._api_settings())["data"]
     assert view["image_theme"] == "festival" and view["image_font"] == "wenkai"
+    assert view["festival_art"] == "legacy" and view["festival_greeting"] == "llm"
 
-    web.request.body = {"image_theme": "bad", "image_font": "bad"}
+    web.request.body = dict.fromkeys(web.request.body, "bad")
     asyncio.run(image_plugin._api_settings_save())
     view = asyncio.run(image_plugin._api_settings())["data"]
     assert view["image_theme"] == "auto" and view["image_font"] == "auto"
+    assert view["festival_art"] == "illustration" and view["festival_greeting"] == "local"
