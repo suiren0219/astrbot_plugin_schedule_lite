@@ -11,10 +11,11 @@ import json
 import math
 import re
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
-from .holiday import FESTIVALS, SOLAR_TERMS
+from .holiday import FESTIVAL_NAMES, SOLAR_TERMS
 from .normalize import minutes_of
 
 try:
@@ -26,12 +27,20 @@ except Exception:  # noqa: BLE001
     Image = ImageDraw = ImageFont = None  # type: ignore
 
 SCALE = 2
-RENDER_VERSION = "4"
+RENDER_VERSION = "5"
 
-# 每个主题只对应一幅本地画。文件名来自固定标识，不使用日历或用户输入拼路径。
-FESTIVAL_NAMES = SOLAR_TERMS | FESTIVALS
+# 两套插画均只通过固定标识选择本地文件。
 FESTIVAL_ART = {key: key.replace("_", "-") + ".jpg" for key in FESTIVAL_NAMES}
 FESTIVAL_ART_DIR = Path(__file__).resolve().parent / "festival_assets"
+LEGACY_ART = {
+    "new_year": ("jubilee-new-years-day-mid.png",),
+    "lunar_new_year": ("jubilee-lunar-new-year-mid.png",),
+    "qingming": ("game-icons-willow-tree.png", "shuqikhor-rain.png"),
+    "labor_day": ("jubilee-labor-day-mid.png",),
+    "dragon_boat": ("jubilee-dragon-boat-festival-mid.png",),
+    "mid_autumn": ("jubilee-mid-autumn-festival-mid.png",),
+    "national_day": ("fluentui-fireworks_flat.png", "fluentui-sparkler_color.png"),
+}
 
 
 def festival_key_for_label(label: str) -> str:
@@ -70,27 +79,65 @@ def _festival_art_key(title: str, subtitle: str, note: str) -> str:
     return ""
 
 
+def _load_banner_art(key: str, legacy: bool, width: int, height: int):
+    """两套本地素材互为后备，旧版透明插画仅占页眉右侧。"""
+    files = LEGACY_ART.get(key)
+    for use_legacy in (legacy, not legacy):
+        if use_legacy and not files:
+            continue
+        try:
+            if not use_legacy:
+                with Image.open(FESTIVAL_ART_DIR / FESTIVAL_ART[key]) as src:
+                    art = src.convert("RGB")
+                art_w = min(width, round(height * art.width / art.height))
+                return art.resize((art_w, height), Image.LANCZOS)
+
+            layer = Image.new("RGBA", (round(width * 0.56), height))
+            for index, filename in enumerate(files):
+                with Image.open(FESTIVAL_ART_DIR / filename) as src:
+                    icon = src.convert("RGBA")
+                icon = icon.crop(icon.getbbox())
+                if len(files) == 1:
+                    scale = min(layer.width / icon.width, height / icon.height)
+                    icon = icon.resize((round(icon.width * scale), round(icon.height * scale)), Image.LANCZOS)
+                    xy = (layer.width - icon.width, height - icon.height)
+                else:
+                    size = round(height * (0.82 if not index else 0.38))
+                    icon.thumbnail((size, size), Image.LANCZOS)
+                    x = layer.width - round(height * (0.20 if not index else 1.12)) - icon.width
+                    xy = (x, round(height * (0.10 if not index else 0.22)))
+                layer.alpha_composite(icon, xy)
+            return layer
+        except (OSError, ValueError):
+            continue
+    return None
+
+
 def _draw_festival_banner(
     image: Any, key: str, height: int, style: dict, dark: bool, background: bool,
 ) -> None:
     """插画裁在独立的页眉内，左侧向纸色渐隐，不与课程和提醒叠放。"""
     w, h = image.width, _s(height)
     paper = Image.new("RGBA", (w, h), style["page"])
-    banner = image.crop((0, 0, w, h))
-    try:
-        with Image.open(FESTIVAL_ART_DIR / FESTIVAL_ART[key]) as src:
-            art = src.convert("RGB")
-    except (OSError, ValueError):
-        art = None
+    if key not in FESTIVAL_ART:
+        image.paste(paper, (0, 0))
+        return
+    art = _load_banner_art(key, style["festival_art"] == "legacy", w, h)
     if art is not None:
-        # 右对齐等比缩放，保留整幅的上下边缘；窄页眉也从插画左边缘渐入。
-        art_w = min(w, round(h * art.width / art.height))
-        art = art.resize((art_w, h), Image.LANCZOS)
+        if key == "qingming" and art.mode == "RGBA":
+            alpha = art.getchannel("A")
+            art = Image.new("RGBA", art.size, style["accent"])
+            art.putalpha(alpha)
+        art_w = art.width
+        banner = paper.copy() if art.mode == "RGBA" else image.crop((0, 0, w, h))
         strength = (0.84 if dark else 1.0) * (0.84 if background else 1.0)
-        art.putalpha(round(255 * strength))
+        if art.mode == "RGBA":
+            art.putalpha(art.getchannel("A").point(lambda a: round(a * strength)))
+        else:
+            art.putalpha(round(255 * strength))
         banner.alpha_composite(art, (w - art_w, 0))
-        start = max(round(w * 0.36), w - art_w)
-        length = min(round(w * 0.28), round(art_w * 0.42))
+        start = max(round(w * 0.43), w - art_w)
+        length = max(1, min(round(w * 0.20), round(art_w * 0.42)))
         mask = Image.new("L", (w, 1))
         mask.putdata([round(255 * min(1, max(0, (x - start) / length))) for x in range(w)])
         paper.paste(banner, (0, 0), mask.resize((w, h)))
@@ -192,13 +239,34 @@ def _font_family_choice(font_family: str = "auto") -> str:
 
 
 def _theme_font_family(theme: str, font_family: str, role: str) -> str:
-    """字体风格：auto 跟随主题，显式选宋体/文楷时用于标题与课程名，正文仍用黑体。"""
+    """默认统一用黑体，手选的宋体或文楷只用于标题。"""
     choice = _font_family_choice(font_family)
-    if choice in ("sans", "serif", "wenkai"):
-        return choice if role == "title" else "sans"
-    if str(theme or "").strip().lower() == "festival":
-        return "serif" if role == "title" else "sans"
+    if role == "title" and choice in ("serif", "wenkai"):
+        return choice
     return "sans"
+
+
+@lru_cache(maxsize=64)
+def _font_index(path: str) -> int | None:
+    """字体集合优先简体中文面。损坏文件及只能画西文的字体跳过。"""
+    if not PIL_AVAILABLE or not Path(path).is_file():
+        return None
+    fallback = None
+    faces = 32 if Path(path).suffix.lower() in (".ttc", ".otc") else 1
+    for index in range(faces):
+        try:
+            face = ImageFont.truetype(path, 24, index=index)
+            family = face.getname()[0] or ""
+            missing = bytes(face.getmask("\uffff"))
+            if any(bytes(face.getmask(ch)) == missing for ch in "课表元旦"):
+                continue
+            if re.search(r"(?:CJK |PingFang |Hiragino Sans )SC\b|简体", family, re.I):
+                return index
+            if fallback is None:
+                fallback = index
+        except (OSError, ValueError):
+            break
+    return fallback
 
 
 def _font_pair(
@@ -210,21 +278,19 @@ def _font_pair(
     key = f"{custom}|{family}|{fonts_dir}|{role}"
     if key in _pair_cache:
         return _pair_cache[key]
-    if custom:
-        path = Path(custom)
-        if path.is_file():
-            _pair_cache[key] = (str(path), str(path))
-            return _pair_cache[key]
+    if custom and _font_index(custom) is not None:
+        _pair_cache[key] = (custom, custom)
+        return _pair_cache[key]
     family = family if family in FONT_STACKS else "sans"
     if fonts_dir:
         folder = Path(fonts_dir)
         names = FONT_FILES.get(family, FONT_FILES["sans"])
         regular = next(
-            (str(folder / name) for name in names["regular"] if (folder / name).is_file()),
+            (str(folder / name) for name in names["regular"] if _font_index(str(folder / name)) is not None),
             "",
         )
         bold = next(
-            (str(folder / name) for name in names["bold"] if (folder / name).is_file()),
+            (str(folder / name) for name in names["bold"] if _font_index(str(folder / name)) is not None),
             "",
         )
         if not regular:
@@ -233,16 +299,12 @@ def _font_pair(
             _pair_cache[key] = (regular, bold or regular)
             return _pair_cache[key]
     for regular, bold in FONT_STACKS.get(family, FONT_PAIRS):
-        if Path(regular).is_file():
-            pair = (regular, bold if Path(bold).is_file() else regular)
+        if _font_index(regular) is not None:
+            pair = (regular, bold if _font_index(bold) is not None else regular)
             _pair_cache[key] = pair
             return pair
     if family != "sans":
-        for regular, bold in FONT_PAIRS:
-            if Path(regular).is_file():
-                pair = (regular, bold if Path(bold).is_file() else regular)
-                _pair_cache[key] = pair
-                return pair
+        return _font_pair(custom, "sans", fonts_dir, role)
     _pair_cache[key] = ("", "")
     return _pair_cache[key]
 
@@ -258,13 +320,15 @@ def _theme_font_pairs(
     title_family = _theme_font_family(theme, font_family, "title")
     body_regular, body_bold = _font_pair(font_path, body_family, fonts_dir, "body")
     _title_regular, title_bold = _font_pair(font_path, title_family, fonts_dir, "title")
+    if not body_regular:
+        body_regular, body_bold = _title_regular, title_bold
     return body_regular, body_bold, title_bold or body_bold
 
 
 def available(font_path: str = "", font_family: str = "auto", fonts_dir: str = "") -> bool:
     if not PIL_AVAILABLE:
         return False
-    regular, _ = _font_pair(font_path, _font_family_choice(font_family), fonts_dir, "body")
+    regular, _, _ = _theme_font_pairs("classic", font_path, font_family, fonts_dir)
     return bool(regular)
 
 STATUS_STYLE = {
@@ -286,7 +350,7 @@ AVATAR_COLORS = (
 def _font(path: str, size: int):
     key = (path, size)
     if key not in _font_cache:
-        _font_cache[key] = ImageFont.truetype(path, size, index=0)
+        _font_cache[key] = ImageFont.truetype(path, size, index=_font_index(path) or 0)
     return _font_cache[key]
 
 
@@ -738,16 +802,18 @@ def render_help(
     width: int = 900,
     height: int = 1400,
     font_path: str = "",
+    font_family: str = "auto",
+    fonts_dir: str = "",
 ) -> list[Path]:
     """把 Markdown 渲染成多页 PNG，带内容哈希缓存。"""
-    if not available(font_path):
+    if not available(font_path, font_family, fonts_dir):
         return []
-    regular, bold = _font_pair(font_path)
+    regular, bold, _ = _theme_font_pairs("classic", font_path, font_family, fonts_dir)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
 
     digest = hashlib.sha256(
-        (markdown + f"|{width}x{height}|{RENDER_VERSION}").encode("utf-8")
+        (markdown + f"|{width}x{height}|{RENDER_VERSION}|{regular}|{bold}").encode("utf-8")
     ).hexdigest()[:12]
     manifest = out / f"help-{digest}.json"
     if manifest.is_file():
@@ -923,8 +989,8 @@ def _strip_unrenderable(font, text: str) -> str:
     out = []
     for ch in text:
         # 空格本来就没有墨迹，不能把日期、周次、英文课程名之间的间隔删掉。
-        if ch == " ":
-            out.append(ch)
+        if ch.isspace():
+            out.append(" ")
             continue
         code = ord(ch)
         # emoji / 符号区：CJK 字体基本没有这些字形，直接删
@@ -964,6 +1030,11 @@ def _ellipsize(draw, text: str, font, max_width: float) -> str:
     return text + ellipsis
 
 
+def _course_title(name: str) -> str:
+    """仅在绘图时为中英文交界补空格，保留课名原值用于匹配、调课与导出。"""
+    return re.sub(r"(?<=[A-Za-z])(?=[\u4e00-\u9fff])|(?<=[\u4e00-\u9fff])(?=[A-Za-z])", " ", name)
+
+
 def _avatar_color(name: str) -> str:
     value = sum(ord(ch) for ch in (name or "?"))
     return AVATAR_COLORS[value % len(AVATAR_COLORS)]
@@ -977,6 +1048,7 @@ def _draw_avatar(
     radius: float,
     avatar_path: str,
     name: str,
+    bold: str,
 ) -> bool:
     """画圆形头像；失败时画首字母底色圆。"""
     if avatar_path:
@@ -1002,7 +1074,7 @@ def _draw_avatar(
         fill=_avatar_color(name),
     )
     initial = (name or "?")[:1]
-    initial_font = _font(_font_pair("")[1], _s(radius * 0.9))
+    initial_font = _font(bold, _s(radius * 0.9))
     draw.text(
         (cx - initial_font.getlength(initial) / 2, cy - _s(radius * 0.55)),
         initial,
@@ -1041,7 +1113,9 @@ def _draw_grid_header(
     brand = "课表 LITE" if theme in ("fresh", "festival") else "SCHEDULE LITE"
     if style.get("festival_name"):
         _draw_festival_banner(image, festival_key, 134, style, dark, background)
-        brand += "   /   " + style["festival_name"]
+        brand = style["festival_name"]
+        if style["festival_caption"]:
+            brand += " · " + style["festival_caption"]
         head_color, sub_color, brand_color = style["title"], style["subtitle"], style["accent"]
         text_w = _s(width * 0.55 - 48)
     else:
@@ -1052,7 +1126,9 @@ def _draw_grid_header(
         sub_color = style["subtitle"] if head_color == style["title"] else style["subtitle_on_dark"]
         brand_color = style["brand"] if head_color == style["title"] else style["brand_dark_bg"]
         text_w = _s(width - 96)
-    draw.text((_s(48), _s(31)), brand, font=_font(bold, _s(15)), fill=brand_color, anchor="lm")
+    brand_font = _font(bold, _s(17 if style.get("festival_name") else 15))
+    draw.text((_s(48), _s(31)), _ellipsize(draw, brand, brand_font, text_w),
+              font=brand_font, fill=brand_color, anchor="lm")
     title_font = _font(title_bold, _s(36))
     draw.text((_s(48), _s(73)), _ellipsize(draw, title, title_font, text_w),
               font=title_font, fill=head_color, anchor="lm")
@@ -1080,6 +1156,8 @@ def render_everyone(
     theme: str = "classic",
     festival_key: str = "",
     festival_caption: str = "",
+    festival_title: str = "",
+    festival_art: str = "illustration",
     font_family: str = "auto",
     fonts_dir: str = "",
 ) -> list[Path]:
@@ -1118,7 +1196,7 @@ def render_everyone(
     if current:
         pages.append(current)
 
-    style = _theme_style(theme, dark, festival_key, festival_caption)
+    style = _theme_style(theme, dark, festival_key, festival_caption, festival_title, festival_art)
     status_style = STATUS_STYLE_DARK if dark else STATUS_STYLE
     stamp = time.strftime("%Y%m%d%H%M%S") + f"{int(time.time() * 1000) % 1000:03d}"
     paths: list[Path] = []
@@ -1222,7 +1300,7 @@ def render_everyone(
                     _draw_avatar(
                         overlay, draw,
                         _s(x + 26), y + _s(chip_h // 2), _s(16),
-                        str(entry.get("avatar") or ""), entry.get("name", ""),
+                        str(entry.get("avatar") or ""), entry.get("name", ""), bold,
                     )
                     name_x = x + 52
                     name_w = chip_w - 52 - 10
@@ -1510,21 +1588,27 @@ def _mix(first: str, second: str, weight: float) -> tuple[int, int, int]:
 
 def _theme_style(
     theme: str = "classic", dark: bool = False, festival_key: str = "", festival_caption: str = "",
+    festival_title: str = "", festival_art: str = "illustration",
 ) -> dict:
     name = str(theme or "classic").strip().lower()
     style = THEME_STYLES.get(name, CLASSIC_CARD_STYLE)[bool(dark)]
-    if name != "festival" or festival_key not in FESTIVAL_PALETTES:
+    if name != "festival" or not festival_key:
         return style
-    label = FESTIVAL_NAMES[festival_key]
-    if festival_caption:
-        label += " · " + festival_caption
+    style = {
+        **style,
+        "festival_name": festival_title or FESTIVAL_NAMES.get(festival_key, "假期"),
+        "festival_caption": festival_caption,
+        "festival_art": festival_art,
+    }
+    if festival_key not in FESTIVAL_PALETTES:
+        return style
     paper, ink, accent, tint = FESTIVAL_PALETTES[festival_key]
     page, title, accent = (ink, paper, tint) if dark else (paper, ink, accent)
     secondary = _mix(page, title, 0.77)
     line = _mix(page, accent, 0.24) + (255,)
     surface = _mix(page, "#FFFFFF", 0.065 if dark else 0.75) + (232,)
     return {
-        **style, "festival_name": label, "page": page, "title": title, "title_on_dark": paper,
+        **style, "page": page, "title": title, "title_on_dark": paper,
         "brand": accent, "brand_dark_bg": tint, "accent": accent, "top_bar": accent,
         "name": title, "main": title, "time": accent, "sub": secondary, "muted": secondary,
         "empty": title, "subtitle": secondary, "subtitle_on_dark": paper,
@@ -1563,6 +1647,9 @@ def _render_styled_day_card(
     theme: str,
     festival_key: str,
     festival_caption: str,
+    festival_title: str,
+    festival_art: str,
+    festival_greeting: str,
     font_family: str,
     fonts_dir: str,
 ) -> list[Path]:
@@ -1573,7 +1660,7 @@ def _render_styled_day_card(
     body_regular, body_bold, title_bold = _theme_font_pairs(
         theme_name, font_path, font_family, fonts_dir
     )
-    style = _theme_style(theme_name, dark, festival_key)
+    style = _theme_style(theme_name, dark, festival_key, festival_caption, festival_title, festival_art)
     festival_name = style.get("festival_name")
     out = Path(out_dir)
     day_dir = out / time.strftime("%Y%m%d")
@@ -1626,20 +1713,37 @@ def _render_styled_day_card(
     )
     if festival_name:
         _draw_festival_banner(image, festival_key, banner_h, style, dark, bool(background))
-        header_w = _s(width * 0.5 - margin)
-        label = "二十四节气" if festival_key in SOLAR_TERMS else "节日主题"
-        if festival_caption:
-            label += " · " + festival_caption
-        draw.text((_s(margin), _s(banner_h * 0.20)), f"课表 LITE   /   {label}",
-                  font=_font(body_bold, _s(16)), fill=style["accent"], anchor="lm")
-        display = _font(title_bold, _s(min(88, banner_h * 0.32)))
-        draw.text((_s(margin), _s(banner_h * 0.49)), festival_name,
-                  font=display, fill=style["title"], anchor="lm")
+        header_w = _s(width * 0.48 - margin)
+        label = festival_caption.removeprefix("节前 · ")
+        if not label:
+            label = "二十四节气" if festival_key in SOLAR_TERMS and festival_key != "qingming" else ""
+        label_font = _font(body_bold, _s(min(18, width * 0.021)))
+        label = _ellipsize(draw, label, label_font, header_w - _s(110))
+        label_w = label_font.getlength(label) + _s(20) if label else 0
+        display = _font(title_bold, _s(min(74, banner_h * 0.30)))
+        name_w = header_w - label_w
+        name_length = display.getlength(festival_name)
+        if name_length > name_w:
+            display = _font(title_bold, max(_s(26), int(display.size * name_w / name_length)))
+        shown = _ellipsize(draw, festival_name, display, name_w)
+        center = _s(banner_h * (0.47 if festival_greeting else 0.55))
+        draw.text((_s(margin), center), shown, font=display, fill=style["title"], anchor="lm")
+        if label:
+            draw.text((_s(margin + 20) + display.getlength(shown), center + display.size * 0.12),
+                      label, font=label_font, fill=style["accent"], anchor="lm")
         if subtitle:
-            sub_font = _font(body_regular, _s(19))
-            draw.text((_s(margin), _s(banner_h * 0.81)),
+            sub_font = _font(body_regular, _s(min(20, width * 0.024)))
+            draw.text((_s(margin), _s(banner_h * 0.17)),
                       _ellipsize(draw, subtitle, sub_font, header_w),
                       font=sub_font, fill=style["subtitle"], anchor="lm")
+        if festival_greeting:
+            wish_font = _font(body_bold, _s(min(24, width * 0.024)))
+            length = wish_font.getlength(festival_greeting)
+            if length > header_w:
+                wish_font = _font(body_bold, max(_s(14), int(wish_font.size * header_w / length)))
+            draw.text((_s(margin), _s(banner_h * 0.80)),
+                      _ellipsize(draw, festival_greeting, wish_font, header_w),
+                      font=wish_font, fill=style["accent"], anchor="lm")
 
         # 标题与统计共用一行，昵称过长时优先保住课程数和下课时间。
         box = (_s(margin), _s(banner_h + 24), _s(width - margin), _s(rows_start + rows_h))
@@ -1667,18 +1771,18 @@ def _render_styled_day_card(
         )
         sub_color = style["subtitle"] if head_color == style["title"] else style["subtitle_on_dark"]
         brand_color = style["brand"] if head_color == style["title"] else style["brand_dark_bg"]
-        brand_text = "课表 LITE" if fresh else "课表 LITE / 节日主题"
+        brand_text = "课表 LITE"
         draw.text((_s(margin), _s(30)), brand_text, font=_font(body_bold, _s(15)), fill=brand_color)
-        title_font = _font(title_bold, _s(46 if fresh else 56))
+        title_font = _font(title_bold, _s(46))
         title_text = _ellipsize(draw, str(title or ""), title_font, _s(width - margin * 2 - 130))
-        draw.text((_s(margin), _s(62)), title_text, font=title_font, fill=head_color)
+        draw.text((_s(margin), _s(88)), title_text, font=title_font, fill=head_color, anchor="lm")
         match = re.search(r"\d{4}[/-](\d{1,2})[/-](\d{1,2})", subtitle)
         if match:
             separator = " / " if fresh else "·"
             date_text = separator.join(str(int(part)) for part in match.groups())
-            date_font = _font(title_bold, _s(28 if fresh else 38))
-            draw.text((_s(width - margin), _s(58 if fresh else 64)), date_text,
-                      font=date_font, fill=brand_color, anchor="ra")
+            date_font = _font(body_bold, _s(28))
+            draw.text((_s(width - margin), _s(88)), date_text,
+                      font=date_font, fill=brand_color, anchor="rm")
         if subtitle:
             sub_font = _font(body_regular, _s(18))
             sub_text = _ellipsize(draw, subtitle, sub_font, _s(width - margin * 2))
@@ -1787,9 +1891,9 @@ def _render_styled_day_card(
             )
 
         name_x = margin + 176 if fresh else margin + 218
-        name_font = _font(title_bold, _s(27 if fresh else 31))
+        name_font = _font(body_bold, _s(27 if fresh else 28))
         name_w = width - name_x - margin - 24 - badge_w
-        name_text = _ellipsize(draw, entry["name"], name_font, _s(name_w))
+        name_text = _ellipsize(draw, _course_title(entry["name"]), name_font, _s(name_w))
         name_y = y + row_h / 2 - (13 if entry["sub"] else 0)
         draw.text((_s(name_x), _s(name_y)), name_text, font=name_font, fill=style["name"], anchor="lm")
         if entry["sub"]:
@@ -1879,6 +1983,9 @@ def render_day_card(
     theme: str = "classic",
     festival_key: str | None = None,
     festival_caption: str = "",
+    festival_title: str = "",
+    festival_art: str = "illustration",
+    festival_greeting: str = "",
     font_family: str = "auto",
     fonts_dir: str = "",
 ) -> list[Path]:
@@ -1912,6 +2019,9 @@ def render_day_card(
             theme=theme_name,
             festival_key=festival_key or "",
             festival_caption=festival_caption,
+            festival_title=festival_title,
+            festival_art=festival_art,
+            festival_greeting=festival_greeting,
             font_family=font_family,
             fonts_dir=fonts_dir,
         )
@@ -1926,7 +2036,7 @@ def render_day_card(
         highlight = str(row.get("highlight") or "")
         cells.append(
             {
-                "name": str(row.get("name") or ""),
+                "name": _course_title(str(row.get("name") or "")),
                 "sub": sub,
                 "highlight": highlight,
                 "badge": {"now": "进行中", "next": "下一节"}.get(highlight, ""),
@@ -2008,7 +2118,7 @@ def _draw_grid_cell(
     text_x = x + 16
     name_w = cell_w - 110
     if avatar:
-        _draw_avatar(overlay, draw, _s(x + 32), center_y, _s(18), avatar, name)
+        _draw_avatar(overlay, draw, _s(x + 32), center_y, _s(18), avatar, name, bold)
         text_x = x + 60
         name_w = cell_w - 60 - 96
     _draw_text_block(
@@ -2077,6 +2187,8 @@ def render_grid_card(
     theme: str = "classic",
     festival_key: str = "",
     festival_caption: str = "",
+    festival_title: str = "",
+    festival_art: str = "illustration",
     font_family: str = "auto",
     fonts_dir: str = "",
 ) -> list[Path]:
@@ -2094,7 +2206,7 @@ def render_grid_card(
     day_dir.mkdir(parents=True, exist_ok=True)
     _prune_day_dirs(out, day_dir.name, keep=3)
 
-    style = _theme_style(theme, dark, festival_key, festival_caption)
+    style = _theme_style(theme, dark, festival_key, festival_caption, festival_title, festival_art)
     status_style = STATUS_STYLE_DARK if dark else STATUS_STYLE
     columns = max(1, min(int(columns or 2), 4))
     cell_h = max(int(cell_h or 62), 44)

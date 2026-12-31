@@ -4,11 +4,14 @@ import asyncio
 import json
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from schedule_lite_core import render
-from schedule_lite_core.festival_messages import DISMISSAL_GREETINGS
+from schedule_lite_core.festival_messages import (
+    CARD_GREETINGS, DISMISSAL_GREETINGS, card_greeting, validated_wish, with_generated_wish,
+)
 from schedule_lite_core.holiday import FESTIVALS, SOLAR_TERMS, HolidayCalendar, is_winter_solstice, occasions_on
 from schedule_lite_core.model import Course, Timetable
 from schedule_lite_core.normalize import get_tz
@@ -26,6 +29,8 @@ def test_offline_dates_match_card_assets():
     assert len(SOLAR_TERMS) == 24 and len(FESTIVALS) == 9
     assert set(DISMISSAL_GREETINGS) == set(render.FESTIVAL_ART) == set(SOLAR_TERMS) | set(FESTIVALS)
     assert len(set(DISMISSAL_GREETINGS.values())) == 33
+    assert CARD_GREETINGS.keys() == render.FESTIVAL_ART.keys()
+    assert len(set(CARD_GREETINGS.values())) == 33
     names = {v: k for k, v in render.FESTIVAL_NAMES.items()}
     for year, records in dates.items():
         assert set(records) == set(names) - {"元旦", "劳动节", "国庆"}
@@ -71,8 +76,10 @@ def test_two_occasions_one_card_and_greeting(image_plugin, monkeypatch, day, pri
     monkeypatch.setattr(render.ImageDraw.ImageDraw, "text", capture)
     assert asyncio.run(_collect(image_plugin._dispatch(event))) == []
     assert len(event.sent) == 1 and len(event.sent[0].chain) == 1
-    assert render.FESTIVAL_NAMES[primary] in seen
+    expected_name = "除夕" if day == date(2019, 2, 4) else render.FESTIVAL_NAMES[primary]
+    assert expected_name in seen
     assert any(render.FESTIVAL_NAMES[secondary] in line for line in seen)
+    assert not any(t in CARD_GREETINGS.values() for t in seen)
     assert [t for t in seen if t in DISMISSAL_GREETINGS.values()] == [DISMISSAL_GREETINGS[primary]]
 
 
@@ -137,11 +144,30 @@ def test_calendar_chooses_art_even_without_notes(image_plugin, label, key):
         "2027-01-12": {"name": label, "off": True},
         "2027-01-13": {"name": "元旦补班", "off": False},
     })
+    assert image_plugin._image_theme(start - timedelta(days=3)) == "fresh"
     for delta in (-2, -1):
-        assert image_plugin._image_theme(start + timedelta(days=delta)) == "fresh"
+        style = image_plugin._image_style(start + timedelta(days=delta))
+        assert style["festival_key"] == key
+        assert "01/11" in style["festival_caption"]
     for delta in (0, 1):
         assert image_plugin._image_style(start + timedelta(days=delta))["festival_key"] == key
     assert image_plugin._image_theme(start + timedelta(days=2)) == "fresh"
+
+
+def test_break_start_is_not_the_festival_date(image_plugin):
+    image_plugin._holidays[2027] = HolidayCalendar(2027, {
+        "2027-04-03": {"name": "清明节", "off": True},
+        "2027-10-08": {"name": "国庆节", "off": True},
+    })
+    style = image_plugin._image_style(date(2027, 4, 1))
+    assert style["festival_title"] == "清明"
+    assert "假期 04/03 起" in style["festival_caption"]
+    assert "还有 2 天" not in style["festival_caption"]
+    overlap = image_plugin._image_style(date(2027, 10, 8))
+    assert overlap["festival_title"] == "重阳"
+    assert overlap["festival_caption"] == "寒露 · 国庆"
+    assert image_plugin._image_style(date(2027, 2, 5))["festival_title"] == "除夕"
+    assert image_plugin._image_style(date(2027, 2, 6))["festival_title"] == "春节"
 
 
 @pytest.mark.parametrize("mode", ["fresh", "classic", "festival", "auto"])
@@ -187,6 +213,7 @@ def test_solstice_query_reaches_image_send(image_plugin, monkeypatch, query, now
     assert "冬至" in text and title in text and "2026/12/22" in text
     assert ("高等数学" if has_course else "昨日没有课") in text
     assert ("进行中" in text) == (now_day == 22 and has_course)
+    assert seen.count(CARD_GREETINGS["winter_solstice"]) == 1
     assert "放假" not in text and "隐私" not in text
 
 
@@ -235,7 +262,7 @@ def test_calendar_not_user_content_selects_the_banner(image_plugin, monkeypatch)
     image_plugin.config["image_theme"] = "festival"
     assert image_plugin._render_day_card(tt, date(2026, 12, 24), label=label, next_note="春节")
     assert "冬至" not in seen and "端午" not in seen and "元旦" not in seen
-    assert any("节日主题" in t for t in seen)
+    assert "课表 LITE" in seen and not any("节日主题" in t for t in seen)
 
 
 def test_early_push_uses_tomorrows_festival(image_plugin, monkeypatch):
@@ -282,3 +309,111 @@ def test_solstice_background_and_grid_images(tmp_path, dark, width):
         with render.Image.open(paths[0]) as im:
             assert im.width == width and im.format == "JPEG"
             im.verify()
+
+
+@pytest.mark.parametrize("width,dark", [(720, True), (900, True), (1200, False)])
+def test_new_year_banner_with_tomorrow_class(image_plugin, monkeypatch, width, dark):
+    if not render.available():
+        pytest.skip("本机没有可用的中文字体")
+    image_plugin._now = lambda: datetime(2026, 12, 30, 22)
+    image_plugin.config.update(image_width=width, image_dark=dark, holiday_enabled=False)
+    tt = Timetable(owner_id="10001", term_start="2026-08-31", total_weeks=20, courses=[
+        Course(name="MATLAB基础与应用", day=3, weeks=[18], start="10:25", end="12:00"),
+        Course(name="大学英语", day=4, weeks=[18], start="08:00", end="09:40"),
+    ])
+    event = _Event("/课表")
+    image_plugin.store.put(image_plugin._user_key(event), tt)
+    seen = []
+    original = render.ImageDraw.ImageDraw.text
+
+    def capture(self, xy, text, *args, **kwargs):
+        seen.append(text)
+        return original(self, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(render.ImageDraw.ImageDraw, "text", capture)
+    assert asyncio.run(_collect(image_plugin.cmd_schedule(event))) == []
+    assert len(event.sent) == 1
+    assert "元旦" in seen and "01/01 · 还有 2 天" in seen
+    assert "2026/12/30 周三 · 第 18 周" in seen
+    assert "MATLAB 基础与应用" in seen and tt.courses[0].name == "MATLAB基础与应用"
+    assert "明天早八：08:00-09:40 大学英语" in seen
+    assert seen.count(card_greeting("new_year", "元旦", True)) == 1
+    assert "放假" not in "".join(seen)
+
+
+@pytest.mark.parametrize("reply", [None, "", "愿你明天放假啦", "愿你端午有好运", "愿你" * 40,
+                                   "愿你平安顺遂\n明天不上课", "<think>思考</think>愿你一路顺风"])
+def test_reject_unusable_wish(reply):
+    assert validated_wish(reply) == ""
+    assert with_generated_wish("本地祝福", validated_wish(reply)) == "本地祝福"
+
+
+def test_llm_uses_only_builtin_occasion_and_reuses_wish(image_plugin, monkeypatch):
+    image_plugin._now = lambda: datetime(2026, 12, 30, 7)
+    image_plugin.config.update(festival_greeting="llm", image_width=720)
+    tt = Timetable(owner_id="10001", term_start="2026-08-31", courses=[
+        Course(name="私有课程", day=3, weeks=[18], start="10:25", end="12:00", location="秘密教室"),
+    ])
+    image_plugin.store.put("test:10001", tt)
+    image_plugin.store.put("test:10002", Timetable(owner_id="10002", owner_name="其他同学"))
+    prompts = []
+    origins = []
+    wish = "愿你新岁所遇所求都如你所愿"
+
+    async def provider(*, umo):
+        origins.append(umo)
+        return "test-provider"
+
+    async def generate(*, chat_provider_id, prompt):
+        prompts.append((chat_provider_id, prompt))
+        await asyncio.sleep(0)
+        return SimpleNamespace(completion_text=wish)
+
+    image_plugin.context = SimpleNamespace(get_current_chat_provider_id=provider, llm_generate=generate)
+    monkeypatch.setattr(render, "available", lambda *args: False)
+
+    async def pair():
+        return await asyncio.gather(*(_collect(image_plugin.cmd_schedule(_Event("/课表"))) for _ in range(2)))
+
+    for result in asyncio.run(pair()):
+        assert len(result) == 1 and result[0].count(f"预祝元旦快乐，{wish}。") == 1
+        assert "私有课程" in result[0]
+    assert origins == ["test:friend:10001", "test:friend:10001"]
+    assert len(prompts) == 1 and prompts[0][0] == "test-provider"
+    prompt = prompts[0][1]
+    assert "元旦将至" in prompt
+    assert not any(s in prompt for s in ("私有课程", "秘密教室", "10001", "张三", "10:25", "/课表"))
+    for query in ("昨天", "明天", "2026-12-22", "10002"):
+        text = "".join(asyncio.run(_collect(image_plugin.cmd_schedule(_Event(f"/课表 {query}")))))
+        assert wish not in text
+        if query == "10002":
+            assert "元旦快乐" not in text
+    image_plugin.config["festival_greeting"] = "off"
+    assert "元旦快乐" not in "".join(asyncio.run(_collect(image_plugin.cmd_schedule(_Event("/课表")))))
+    assert len(origins) == 2
+
+
+@pytest.mark.parametrize("failure", ["empty", "invalid", "exception", "timeout"])
+def test_failed_model_keeps_one_local_wish(image_plugin, monkeypatch, failure):
+    image_plugin._now = lambda: datetime(2027, 1, 1, 9)
+    image_plugin.config["festival_greeting"] = "llm"
+    image_plugin.store.put("test:10001", Timetable(owner_id="10001", term_start="2026-08-31"))
+    calls = []
+
+    async def provider(*, umo):
+        return "test-provider"
+
+    async def generate(**kwargs):
+        calls.append(kwargs)
+        if failure == "exception":
+            raise RuntimeError("模型不可用")
+        if failure == "timeout":
+            await asyncio.sleep(60)
+        return SimpleNamespace(completion_text="" if failure == "empty" else "明天不用上课！")
+
+    image_plugin.context = SimpleNamespace(get_current_chat_provider_id=provider, llm_generate=generate)
+    monkeypatch.setattr(image_plugin, "_render_day_card", lambda *args, **kwargs: [])
+    result = asyncio.run(_collect(image_plugin.cmd_schedule(_Event("/课表"))))
+    assert len(calls) == 1 and len(result) == 1
+    assert result[0].count(CARD_GREETINGS["new_year"]) == 1
+    assert "明天不用上课" not in result[0]

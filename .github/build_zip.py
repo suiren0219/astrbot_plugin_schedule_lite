@@ -29,6 +29,10 @@ ROOT_DIRS = (
     "schedule_lite_core",
 )
 SKIP_DIRS = {"__pycache__", ".pytest_cache", "promo", "build", "assets"}
+LEGACY_ART_FILES = {
+    "game-icons-willow-tree.png", "shuqikhor-rain.png",
+    "fluentui-fireworks_flat.png", "fluentui-sparkler_color.png",
+}
 
 
 def collect_files(root: Path) -> list[Path]:
@@ -46,9 +50,10 @@ def collect_files(root: Path) -> list[Path]:
                 continue
             if path.suffix == ".pyc":
                 continue
-            # 与 .gitattributes 保持一致：旧版 PNG 仅留在仓库，保留来源与许可。
+            # 与 .gitattributes 保持一致，只带旧版七套插画实际使用的九张 PNG。
             if path.match("schedule_lite_core/festival_assets/*.png"):
-                continue
+                if not path.match("jubilee-*-mid.png") and path.name not in LEGACY_ART_FILES:
+                    continue
             files.append(path)
     return files
 

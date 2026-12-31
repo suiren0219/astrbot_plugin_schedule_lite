@@ -1507,7 +1507,7 @@ def test_query_hint_includes_countdown_events(image_plugin):
 
     captured = {}
 
-    def fake_render(tt, d, *, label="", now_min=None, next_note="", today=None, dismissal_key=""):
+    def fake_render(tt, d, *, next_note="", **kwargs):
         captured["note"] = next_note
         return []
 
@@ -1577,7 +1577,7 @@ def test_query_image_gets_tomorrow_hint(image_plugin):
     _force_now(image_plugin, 22)
     captured = {}
 
-    def fake_render(tt, d, *, label="", now_min=None, next_note="", today=None, dismissal_key=""):
+    def fake_render(tt, d, *, next_note="", **kwargs):
         captured["note"] = next_note
         return []
 
@@ -2065,7 +2065,7 @@ def test_broadcast_claim_released_on_failure(tmp_path):
 def test_broadcast_failures_reset_next_day(tmp_path):
     """换天失败计数清零，新的一天还能正常补发。"""
     import main as plugin_main
-    from datetime import timedelta
+    from datetime import datetime, timedelta
     from schedule_lite_core.model import Course, Timetable
 
     class _Context:
@@ -2084,7 +2084,8 @@ def test_broadcast_failures_reset_next_day(tmp_path):
         ctx,
         {"showcase_enabled": True, "showcase_time": "22:30", "showcase_min_minutes": 60, "showcase_min_users": 1},
     )
-    today = plugin._now().date()
+    now = datetime(2026, 12, 31, 22, 31, tzinfo=plugin._now().tzinfo)
+    today = now.date()
     next_day = today + timedelta(days=1)
     tt = Timetable(
         owner_id="1", owner_name="甲",
@@ -2098,18 +2099,16 @@ def test_broadcast_failures_reset_next_day(tmp_path):
         groups=["g1"], group_origins={"g1": "test:group:g1"},
     )
     plugin.store.put("test:1", tt)
-    now = plugin._now().replace(hour=22, minute=31, second=0, microsecond=0)
     for _ in range(4):
         asyncio.run(plugin._check_scheduled_broadcasts(now))
     assert plugin._broadcast_failures["showcase"]["g1"][1] >= 3
     assert plugin._broadcast_state.get("showcase", {}).get("g1") == now.date().isoformat()  # 放弃后名额保留
 
     # 换天计数清零
-    next_day = (now + timedelta(days=1)).date()
+    failed_calls = ctx.calls
     ctx.fail = False
-    next_moment = now.replace(day=next_day.day, month=next_day.month)
-    asyncio.run(plugin._check_scheduled_broadcasts(next_moment))
-    assert ctx.calls > 0
+    asyncio.run(plugin._check_scheduled_broadcasts(now + timedelta(days=1)))
+    assert ctx.calls == failed_calls + 1
     assert plugin._broadcast_state.get("showcase", {}).get("g1") == next_day.isoformat()
 
 
@@ -2773,17 +2772,21 @@ END:VCALENDAR
 
 
 def test_countdown_prefers_holiday(plugin):
+    from datetime import datetime
+
     from schedule_lite_core.holiday import HolidayCalendar
 
-    today = plugin._now().date()
-    calendar = HolidayCalendar(
-        year=today.year,
-        days={today.replace(month=12, day=25).isoformat(): {"name": "寒假", "off": True}},
+    plugin._now = lambda: datetime(2026, 12, 30, 12)
+    plugin._holidays[2026] = HolidayCalendar(
+        year=2026, days={"2026-12-25": {"name": "已过期", "off": True}},
     )
-    plugin._holidays[today.year] = calendar
+    plugin._holidays[2027] = HolidayCalendar(
+        year=2027, days={"2027-01-01": {"name": "寒假", "off": True}},
+    )
     out = asyncio.run(_collect(plugin._h_countdown(_Event())))
     assert "假期倒计时" in out[0]
-    assert "寒假" in out[0]
+    assert "寒假" in out[0] and "还有 2 天" in out[0]
+    assert "已过期" not in out[0]
 
 
 def test_export_import_roundtrip_keeps_records(plugin):

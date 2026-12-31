@@ -96,6 +96,29 @@ def test_preholiday_reads_next_year_disk_cache(holiday_query):
     assert 2027 in plugin._holidays
 
 
+def test_makeup_list_uses_next_year_cache_and_actual_weekday(holiday_query, monkeypatch):
+    plugin, tt, _ = holiday_query
+    calendar = plugin._holidays.pop(2027)
+    calendar.days["2027-01-09"] = {"name": "元旦调休", "off": False}
+    calendar.source = "年度日历"
+    calendar.save(plugin._holiday_cache_path(2027))
+    tt.makeup_days["2027-01-09"] = 4
+    plugin.config["makeup_weekday_map"] = "2027-01-09 周一"
+    captured = []
+
+    def rank_card(title, subtitle, rows, **kwargs):
+        captured.extend(rows)
+        return []
+
+    monkeypatch.setattr(plugin, "_render_rank_card", rank_card)
+    text, = asyncio.run(_collect(plugin.cmd_schedule(_Event("/课表 调休"))))
+    assert [row["name"] for row in captured] == ["元旦", "元旦", "元旦", "元旦调休"]
+    assert captured[-1]["label"] == "补班"
+    assert captured[-1]["sub"] == "2027-01-09 周六 · 按周四课表"
+    assert "2027-01-01 周五 元旦 · 放假" in text and "年度日历" in text
+    assert "2026-10-01" not in text
+
+
 def test_preholiday_applies_adjustments_and_leave_without_reason(holiday_query):
     plugin, tt, _event = holiday_query
     plugin.config["query_holiday_reminder"] = True

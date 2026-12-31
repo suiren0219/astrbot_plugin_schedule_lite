@@ -35,6 +35,7 @@ FESTIVALS = {
     "double_ninth": "重阳",
 }
 _FIXED_DATES = {"01-01": "new_year", "05-01": "labor_day", "10-01": "national_day"}
+FESTIVAL_NAMES = SOLAR_TERMS | FESTIVALS
 
 
 @lru_cache(maxsize=1)
@@ -66,6 +67,26 @@ def occasions_on(day: date) -> tuple[str, ...]:
 
 def is_winter_solstice(day: date) -> bool:
     return "winter_solstice" in occasions_on(day)
+
+
+def occasion_name(key: str, day: date) -> str:
+    """除夕与春节共用插画，卡片上的日期名称仍要区分。"""
+    if key == "lunar_new_year" and day.month in (1, 2):
+        if "lunar_new_year" in occasions_on(day + timedelta(days=1)):
+            return "除夕"
+    return FESTIVAL_NAMES.get(key, "")
+
+
+def upcoming_festival(day: date, *, limit: int = 2, key: str = "") -> tuple[date, str] | None:
+    """按民俗日期预告节日。清明兼为节日，其他节气只在当天显示。"""
+    for offset in range(1, min(limit, (date.max - day).days) + 1):
+        target = day + timedelta(days=offset)
+        for candidate in occasions_on(target):
+            if candidate not in FESTIVALS and candidate != "qingming":
+                continue
+            if not key or key == candidate:
+                return target, candidate
+    return None
 
 
 @dataclass
